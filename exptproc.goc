@@ -1,0 +1,9 @@
+/* ODT-Export: im MVP nicht unterstuetzt, sauber melden. */
+@include <stdapp.goh>
+@include <impex.goh>
+
+dword _pascal _export ExportProcedure(ExportFrame *eeb)
+{
+    (void)eeb;
+    return TE_EXPORT_ERROR;
+}

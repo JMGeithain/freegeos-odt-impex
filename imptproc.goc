@@ -1,0 +1,225 @@
+/* ODT-Import fuer GeoWrite (FreeGEOS) - Impex-Anbindung.
+ * Nach Vorlage DOCX-Translator (freegeos-docx-impex) und RTF.
+ * Scanner-Kern: odtscan.c (host-getestet, siehe tests/).
+ * Lizenz: Apache 2.0.
+ *
+ * MiniZip-Signaturen gegen CInclude/unzip.h abgeglichen (15.12.2026).
+ */
+@include <stdapp.goh>
+@include <Objects/clipbrd.goh>
+@include <impex.goh>
+#include <vm.h>
+#include <Ansi/string.h>
+#include "odtscan.h"
+/* Scanner direkt einbinden: Funktionszeiger ueber GOC/C-Grenze haengen */
+
+/* --- MiniZip (Library/Breadbox/MiniZip), stromweises Lesen ---
+ * Signaturen aus CInclude/unzip.h (MemHandle-basiert, wie GeoZip). */
+#include <unzip.h>
+
+
+
+#include "odtscan.c"
+
+typedef struct {
+    MemHandle desc;
+    unsigned char buf[1024];
+    int pos, len;
+} ZipCtx;
+
+static ZipCtx zipGlobal;
+int OdtHostReadByte(void)
+{
+    ZipCtx *z = &zipGlobal;
+    if (z->pos >= z->len) {
+        z->len = UnzReadCurrentFile(z->desc, z->buf, sizeof(z->buf));
+        z->pos = 0;
+        if (z->len <= 0) return -1;
+    }
+    return z->buf[z->pos++];
+}
+
+/* --- Senke: Text in das Clipboard-Textobjekt schreiben --- */
+typedef struct {
+    optr textObj;
+    dword curPos;
+    OdtParaAttr para;
+    int paraPending;   /* Absatz-Attribute erst beim ersten Text setzen */
+    int firstPara;
+} SinkCtx;
+
+static SinkCtx sinkGlobal;
+void OdtHostParaBegin(const OdtParaAttr *para)
+{
+    SinkCtx *s = &sinkGlobal;
+    s->para = *para;          /* pPr-Aktualisierungen ersetzen */
+    s->paraPending = 1;
+}
+
+void ApplyPara(SinkCtx *s)
+{
+    static VisTextParaAttr defPa =
+        PARA_ATTR_STYLE_JUST_LEFT_RIGHT_PARA(0, CA_NULL_ELEMENT, J_LEFT, 0, 0, 0);
+    VisTextParaAttr pa;
+    pa = defPa;
+    pa.VTPA_attributes =
+        (s->para.justification == ODT_JUST_CENTER ? J_CENTER :
+         s->para.justification == ODT_JUST_RIGHT  ? J_RIGHT :
+         s->para.justification == ODT_JUST_FULL   ? J_FULL : J_LEFT)
+        << VTPAA_JUSTIFICATION_OFFSET;
+    if (s->para.listLevel >= 0)
+        pa.VTPA_leftMargin = 36 * 8 * (s->para.listLevel + 1); /* Einzug je Ebene */
+    @call s->textObj::MSG_VIS_TEXT_SET_PARA_ATTR(&pa, s->curPos, s->curPos);
+    s->paraPending = 0;
+}
+
+void OdtHostTextRun(const char *text, const OdtCharAttr *attr)
+{
+    SinkCtx *s = &sinkGlobal;
+    VisTextCharAttr ca;
+    if (s->paraPending) {
+        if (!s->firstPara) {  /* Absatztrenner */
+            @call s->textObj::MSG_VIS_TEXT_APPEND_PTR("\r", 0);
+            s->curPos++;
+        }
+        s->firstPara = 0;
+        ApplyPara(s);
+        if (s->para.listLevel >= 0) {  /* Aufzaehlungszeichen (MVP) */
+            @call s->textObj::MSG_VIS_TEXT_APPEND_PTR("\x07 ", 0);
+            s->curPos += 2;
+        }
+        if (s->para.inTableCell) {     /* Zellen als Tab-Spalten */
+            @call s->textObj::MSG_VIS_TEXT_APPEND_PTR("\t", 0);
+            s->curPos++;
+        }
+    }
+    { static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+      ca = defCa; }
+    ca.VTCA_pointSize.WBF_int = s->para.headingLevel ?
+        (18 - 2 * s->para.headingLevel) :
+        (attr->sizeHalfPoints ? attr->sizeHalfPoints / 2 : 12);
+    if (attr->bold || s->para.headingLevel) ca.VTCA_textStyles |= TS_BOLD;
+    if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
+    if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
+    @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
+    s->curPos += strlen(text);
+}
+
+void OdtHostParaEnd(void) { }
+
+/* --- Dateierkennung: PK\x03\x04 + mimetype-Eintrag mit ODT-Typ
+ * + content.xml (grenzt gegen DOCX und andere ZIPs ab) --- */
+int CheckOdtZip(MemHandle desc)
+{
+    static unsigned char buf[64];
+    int n;
+    if (UnzLocateFile(desc, "content.xml", 1) != UNZ_OK) return 0;
+    if (UnzLocateFile(desc, "mimetype", 1) != UNZ_OK) return 0;
+    if (UnzOpenCurrentFile(desc) != UNZ_OK) return 0;
+    n = UnzReadCurrentFile(desc, buf, sizeof(buf) - 1);
+    UnzCloseCurrentFile(desc);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return strncmp((char *)buf,
+        "application/vnd.oasis.opendocument.text", 39) == 0;
+}
+
+sword _pascal GetFormat(FileHandle fh)
+{
+    unsigned char magic[4];
+    MemHandle desc;
+    word format = NO_IDEA_FORMAT;
+
+    FilePos(fh, FILE_POS_START, 0);
+    if (FileRead(fh, magic, 4, FALSE) == 4 &&
+        magic[0] == 'P' && magic[1] == 'K' && magic[2] == 3 && magic[3] == 4) {
+        FilePos(fh, FILE_POS_START, 0);
+        if (UnzInitUnzDesc(fh, &desc) == UNZ_OK) {
+            if (CheckOdtZip(desc)) format = 0;
+            UnzDestroyUnzDesc(desc);
+        }
+    }
+    FilePos(fh, FILE_POS_START, 0);
+    return format;
+}
+
+
+/* Seitenlayout wie RTF-Translator (GeoWrite erwartet es im Transfer) */
+void AddPageLayout(VMFileHandle vmf, VMBlockHandle bh)
+{
+    static PageSetupInfo defInfo = {
+        {0}, {12240/20, 15840/20},
+        {(PO_PORTRAIT * PLP_ORIENTATION) | PT_PAPER},
+        1, 720/20 << 3, 0, 1800/20 << 3, 1800/20 << 3,
+        1440/20 << 3, 1440/20 << 3
+    };
+    VMBlockHandle h;
+    MemHandle mh;
+    TextTransferBlockHeader *ttbh;
+    PageSetupInfo *psi;
+    h = VMAlloc(vmf, sizeof(PageSetupInfo), 0);
+    psi = VMLock(vmf, h, &mh);
+    VMDirty(mh);
+    memcpy(psi, &defInfo, sizeof(PageSetupInfo));
+    VMUnlock(mh);
+    ttbh = VMLock(vmf, bh, &mh);
+    ttbh->TTBH_pageSetup = VMCHAIN_MAKE_FROM_VM_BLOCK(h);
+    VMDirty(mh);
+    VMUnlock(mh);
+}
+
+dword _pascal _export ImportProcedure(ImportFrame *ieb, VMChain *vmc)
+{
+    optr textObj;
+    VMBlockHandle transferItem;
+    int rc;
+    if (GetFormat(ieb->IF_sourceFile) != 0)
+        return TE_IMPORT_ERROR;
+
+    textObj = TextAllocClipboardObject(ieb->IF_transferVMFile,
+        VTSF_MULTIPLE_CHAR_ATTRS | VTSF_MULTIPLE_PARA_ATTRS, 0);
+    if (!textObj) return TE_ERROR;
+
+    memset(&zipGlobal, 0, sizeof(zipGlobal));
+    if (UnzInitUnzDesc(ieb->IF_sourceFile, &zipGlobal.desc) != UNZ_OK) {
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+    memset(&sinkGlobal, 0, sizeof(sinkGlobal));
+    sinkGlobal.textObj = textObj;
+    sinkGlobal.firstPara = 1;
+    OdtScanReset();
+    /* Benannte Stile aus styles.xml (optional), dann content.xml. */
+    if (UnzLocateFile(zipGlobal.desc, "styles.xml", 1) == UNZ_OK &&
+        UnzOpenCurrentFile(zipGlobal.desc) == UNZ_OK) {
+        zipGlobal.pos = zipGlobal.len = 0;
+        OdtScanStyles();
+        UnzCloseCurrentFile(zipGlobal.desc);
+    }
+    if (UnzLocateFile(zipGlobal.desc, "content.xml", 1) != UNZ_OK ||
+        UnzOpenCurrentFile(zipGlobal.desc) != UNZ_OK) {
+        UnzDestroyUnzDesc(zipGlobal.desc);
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+    zipGlobal.pos = zipGlobal.len = 0;
+    rc = OdtScanDocument();
+
+    UnzCloseCurrentFile(zipGlobal.desc);
+    UnzDestroyUnzDesc(zipGlobal.desc);
+
+    if (rc != 0) {
+        TextFinishWithClipboardObject(textObj, TCO_RETURN_NOTHING,
+            HandleToOptr(GeodeGetProcessHandle()), "");
+        return TE_IMPORT_ERROR;
+    }
+    transferItem = TextFinishWithClipboardObject(textObj,
+        TCO_RETURN_TRANSFER_FORMAT,
+        HandleToOptr(GeodeGetProcessHandle()), "");
+    AddPageLayout(ieb->IF_transferVMFile, transferItem);
+    *vmc = VMCHAIN_MAKE_FROM_VM_BLOCK(transferItem);
+    return TE_NO_ERROR + (((dword)CIF_TEXT) << 16);
+}
