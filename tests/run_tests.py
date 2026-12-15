@@ -8,9 +8,12 @@ NS = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
       'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
       'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
       'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+      'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+      'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+      'xmlns:xlink="http://www.w3.org/1999/xlink" '
       'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"')
 
-def odt(path, body, autostyles="", styles=""):
+def odt(path, body, autostyles="", styles="", extra=None):
     content = ('<?xml version="1.0" encoding="UTF-8"?>'
                f'<office:document-content {NS} office:version="1.2">'
                f'<office:automatic-styles>{autostyles}</office:automatic-styles>'
@@ -27,6 +30,8 @@ def odt(path, body, autostyles="", styles=""):
         z.writestr("content.xml", content, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("styles.xml", stylesxml, compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("META-INF/manifest.xml", "<manifest:manifest/>")
+        for name, data in (extra or {}).items():
+            z.writestr(name, data)
 
 def run(path):
     r = subprocess.run([BIN, path], capture_output=True, text=True)
@@ -117,6 +122,146 @@ check("t7 ueberschrift+umlaute", "head=1" in out and "Gr<9F><A7>e aus Geithain" 
 check("t7 liste", "list=0" in out and "Erster Punkt mit <9F>" in out, out)
 check("t7 tabelle+link", "Spalte A" in out and "Link zu GitHub" in out, out)
 check("t7 ausrichtung", "just=1" in out and "just=2" in out, out)
+
+# 8: Listen - Nummerierung mit Zaehlern, Startwert, Fortsetzung,
+#    Aufzaehlung, verschachtelte Ebene, roemisch/Buchstaben
+p = os.path.join(HERE, "t8.odt")
+odt(p,
+    '<text:list text:style-name="Num"><text:list-item><text:p>Eins</text:p></text:list-item>'
+    '<text:list-item><text:p>Zwei</text:p>'
+    '<text:list><text:list-item><text:p>Unter a</text:p></text:list-item>'
+    '<text:list-item><text:p>Unter b</text:p></text:list-item></text:list></text:list-item>'
+    '<text:list-item><text:p>Drei</text:p></text:list-item></text:list>'
+    '<text:list text:style-name="Num" text:continue-numbering="true">'
+    '<text:list-item><text:p>Vier (Fortsetzung)</text:p></text:list-item></text:list>'
+    '<text:list text:style-name="Start5">'
+    '<text:list-item><text:p>Fuenf</text:p></text:list-item>'
+    '<text:list-item text:start-value="9"><text:p>Neun</text:p></text:list-item></text:list>'
+    '<text:list text:style-name="Bul"><text:list-item><text:p>Punkt</text:p></text:list-item></text:list>'
+    '<text:list><text:list-item><text:p>Ohne Stil</text:p></text:list-item></text:list>',
+    autostyles=
+    '<text:list-style style:name="Num">'
+    '<text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/>'
+    '<text:list-level-style-number text:level="2" style:num-format="a" style:num-suffix=")"/>'
+    '</text:list-style>'
+    '<text:list-style style:name="Start5">'
+    '<text:list-level-style-number text:level="1" style:num-format="i" text:start-value="5" style:num-suffix="."/>'
+    '</text:list-style>'
+    '<text:list-style style:name="Bul">'
+    '<text:list-level-style-bullet text:level="1" text:bullet-char="–"/>'
+    '</text:list-style>')
+rc, out = run(p)
+check("t8 nummerierung", "label=[1. ]" in out and "label=[2. ]" in out
+      and "label=[3. ]" in out, out)
+check("t8 unterebene buchstaben", "list=1" in out and "label=[a) ]" in out
+      and "label=[b) ]" in out, out)
+check("t8 fortsetzung", "label=[4. ]" in out, out)
+check("t8 startwert roemisch", "label=[v. ]" in out and "label=[ix. ]" in out, out)
+check("t8 aufzaehlung", "label=[<D0> ]" in out and "label=[<A5> ]" in out, out)
+
+# 9: Tabelle - Spaltenbreiten/Tabstopps, Kopfzeile fett, Zellen per Tab,
+#    mehrere Absaetze je Zelle, leere/wiederholte/verdeckte Zellen
+p = os.path.join(HERE, "t9.odt")
+odt(p,
+    '<table:table table:style-name="Tab">'
+    '<table:table-column table:style-name="C1"/>'
+    '<table:table-column table:style-name="C2"/>'
+    '<table:table-column table:style-name="C3"/>'
+    '<table:table-header-rows><table:table-row>'
+    '<table:table-cell><text:p>Name</text:p></table:table-cell>'
+    '<table:table-cell><text:p>Ort</text:p></table:table-cell>'
+    '<table:table-cell><text:p>Zahl</text:p></table:table-cell>'
+    '</table:table-row></table:table-header-rows>'
+    '<table:table-row>'
+    '<table:table-cell><text:p>Änne</text:p><text:p>zweite Zeile</text:p></table:table-cell>'
+    '<table:table-cell><text:p>Geithain</text:p></table:table-cell>'
+    '<table:table-cell table:number-columns-repeated="1"><text:p>42</text:p></table:table-cell>'
+    '</table:table-row>'
+    '<table:table-row>'
+    '<table:table-cell/><table:covered-table-cell/>'
+    '<table:table-cell><text:p>Ende</text:p></table:table-cell>'
+    '</table:table-row></table:table>',
+    autostyles=
+    '<style:style style:name="Tab" style:family="table">'
+    '<style:table-properties style:width="6in"/></style:style>'
+    '<style:style style:name="C1" style:family="table-column">'
+    '<style:table-column-properties style:column-width="2in"/></style:style>'
+    '<style:style style:name="C2" style:family="table-column">'
+    '<style:table-column-properties style:column-width="3in"/></style:style>'
+    '<style:style style:name="C3" style:family="table-column">'
+    '<style:table-column-properties style:column-width="1in"/></style:style>')
+rc, out = run(p)
+check("t9 tabstopps", "tabs=2 144 360" in out, out)
+check("t9 kopfzeile fett", "hdr=1" in out and "b=1" in out and "Name" in out, out)
+check("t9 zellen tab", "[<09>]" in out and "Geithain" in out and "42" in out, out)
+check("t9 mehr absaetze zelle", " / " in out and "zweite Zeile" in out, out)
+check("t9 leere zellen", out.count("tbl=1") == 3 and "Ende" in out, out)
+
+# 10: Bilder - Vorscan (href + Masse) und Hauptpass in gleicher
+#     Reihenfolge; externes Bild und Anmerkung werden uebersprungen
+p = os.path.join(HERE, "t10.odt")
+odt(p,
+    '<text:p>Vorher</text:p>'
+    '<text:p><draw:frame svg:width="2in" svg:height="1in">'
+    '<draw:image xlink:href="Pictures/bild%201.png"/></draw:frame></text:p>'
+    '<text:p>Mitte <draw:frame svg:width="3cm" svg:height="2cm">'
+    '<draw:image xlink:href="Pictures/foto.jpg"><svg:title>Titel</svg:title>'
+    '</draw:image></draw:frame> danach</text:p>'
+    '<text:p><draw:frame svg:width="1in" svg:height="1in">'
+    '<draw:image xlink:href="https://example.org/x.png"/></draw:frame></text:p>'
+    '<office:annotation><draw:frame><draw:image xlink:href="Pictures/geheim.png"/>'
+    '</draw:frame></office:annotation>'
+    '<text:p>Nachher</text:p>',
+    extra={"Pictures/bild 1.png": b"\x89PNG", "Pictures/foto.jpg": b"\xff\xd8"})
+rc, out = run(p)
+check("t10 vorscan", "IMGREF Pictures/bild 1.png 144x72" in out
+      and "IMGREF Pictures/foto.jpg 85x56" in out, out)
+check("t10 hauptpass reihenfolge",
+      out.index("IMAGE 144x72") < out.index("IMAGE 85x56")
+      and out.count("IMAGE ") == 2, out)
+check("t10 extern/annotation uebersprungen",
+      "example.org" not in out and "geheim" not in out and "Nachher" in out, out)
+
+# 11: verschachtelte Tabelle wird in die Zelle abgeflacht,
+#     Liste in Zelle behaelt ihr Label
+p = os.path.join(HERE, "t11.odt")
+odt(p,
+    '<table:table><table:table-column/><table:table-column/>'
+    '<table:table-row><table:table-cell><text:p>Aussen</text:p>'
+    '<table:table><table:table-row><table:table-cell><text:p>Innen1</text:p>'
+    '</table:table-cell><table:table-cell><text:p>Innen2</text:p>'
+    '</table:table-cell></table:table-row></table:table></table:table-cell>'
+    '<table:table-cell><text:list text:style-name="N">'
+    '<text:list-item><text:p>Punkt in Zelle</text:p></text:list-item>'
+    '</text:list></table:table-cell></table:table-row></table:table>',
+    autostyles=
+    '<text:list-style style:name="N">'
+    '<text:list-level-style-number text:level="1" style:num-format="1" style:num-suffix="."/>'
+    '</text:list-style>')
+rc, out = run(p)
+check("t11 verschachtelt abgeflacht", rc == 0 and "Innen1" in out
+      and "Innen2" in out and out.count("tbl=1") == 1, out)
+check("t11 liste in zelle", "1. " in out and "Punkt in Zelle" in out, out)
+
+# 12: LibreOffice-Datei t7 - Listen jetzt mit echten Labels
+rc, out = run(os.path.join(HERE, "t7-lo.odt"))
+check("t12 t7 labels", "label=[<A5> ]" in out and "label=[1. ]" in out
+      and "label=[2. ]" in out, out)
+check("t12 t7 tabstopps", "tabs=1" in out, out)
+
+# 13: echtes LibreOffice-ODT mit eingebettetem PNG + JPEG, Tabelle
+#     3x4 mit Kopfzeile, Aufzaehlung + nummerierte Liste (t13-lo.odt,
+#     von LibreOffice geschrieben, Bilder in Pictures/)
+rc, out = run(os.path.join(HERE, "t13-lo.odt"))
+check("t13 libreoffice rc", rc == 0, out)
+check("t13 bilder vorscan+hauptpass",
+      out.count("IMGREF Pictures/") == 2 and ".png 239x119" in out
+      and ".jpg 180x90" in out and "IMAGE 239x119" in out
+      and "IMAGE 180x90" in out, out)
+check("t13 tabelle kopf+spalten", "hdr=1" in out and "tabs=2 173 286" in out
+      and "Bemerkung" in out and "Geithain" in out, out)
+check("t13 listen", "label=[<A5> ]" in out and "label=[1. ]" in out
+      and "label=[3. ]" in out and "Unterpunkt zwei" in out, out)
 
 print("FEHLER:", len(fails))
 sys.exit(1 if fails else 0)

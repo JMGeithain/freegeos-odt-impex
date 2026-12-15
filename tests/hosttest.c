@@ -87,7 +87,21 @@ int OdtHostReadByte(void)
 }
 
 void OdtHostParaBegin(const OdtParaAttr *p)
-{ printf("PARA just=%d head=%d list=%d tbl=%d\n", p->justification, p->headingLevel, p->listLevel, p->inTableCell); }
+{
+    int i;
+    printf("PARA just=%d head=%d list=%d tbl=%d hdr=%d label=[",
+           p->justification, p->headingLevel, p->listLevel,
+           p->inTableCell, p->tableHeader);
+    { const unsigned char *q = (const unsigned char *)p->listLabel;
+      for (; *q; q++) { if (*q >= 0x20 && *q < 0x7F) putchar(*q); else printf("<%02X>", *q); } }
+    printf("] tabs=%d", p->nTabStops);
+    for (i = 0; i < p->nTabStops; i++) printf(" %d", p->tabStops[i]);
+    printf("\n");
+}
+void OdtHostImageRef(const char *href, int w, int h)
+{ printf("IMGREF %s %dx%d\n", href, w, h); }
+void OdtHostImage(int w, int h)
+{ printf("IMAGE %dx%d\n", w, h); }
 void OdtHostTextRun(const char *t, const OdtCharAttr *a)
 {
     const unsigned char *p = (const unsigned char *)t;
@@ -115,6 +129,8 @@ int main(int argc, char **argv)
     }
     OdtScanReset();
     if (openEntry("styles.xml")) { OdtScanStyles(); closeEntry(); }
+    if (!openEntry("content.xml")) { printf("ERROR no-content-xml\n"); return 1; }
+    OdtScanImages(); closeEntry();          /* Vorscan wie im Translator */
     if (!openEntry("content.xml")) { printf("ERROR no-content-xml\n"); return 1; }
     rc = OdtScanDocument();
     closeEntry();

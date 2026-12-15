@@ -33,11 +33,15 @@ cd $ROOT_DIR/Installed/Library/Breadbox/Impex/ODT
 pmake MAKE=$ROOT_DIR/bin/pmake full lib
 ```
 
-Ergebnis 15.12.2026, EXIT=0 im ersten Lauf:
-`odt.geo` 8.322 Byte (hier als `odt.lib`), SHA256
-`c2cd0cb47a62d7fe7ee5a5bf230ab1882c10c6367c1540c8f0da03ea5bee4cc4`;
-`odtec.geo` 12.062 Byte (`odtec.lib`), SHA256
-`78a6ea2a27b232197ac0ea68e391d6b005f5aa7965a00bd18698ae710c693b5f`.
+Ergebnis 15.12.2026 (Bilder/Tabellen/Listen), EXIT=0:
+`odt.geo` 17.604 Byte (hier als `odt.lib`), SHA256
+`aaef90e45fa60587fd1a9e169c70236d7ca87940c382a4419647b6798e066f77`;
+`odtec.geo` 26.076 Byte (`odtec.lib`), SHA256
+`a66e0cc602e8d4509a59a47e169ae5e9e4bcbf3a2603e74e4804bf0112954b96`.
+Bei Parallelbetrieb pmake mit
+`flock /tmp/freegeos-build.lock -c '...'` serialisieren.
+`odt.gp` bindet zusätzlich `extgraph`, `color`, `pnglib`,
+`ijgjpeg` und eine `ASM_FIXED`-Resource ein.
 
 Token-ID 16482 (`TLTX`): in den `.gp`-Dateien unter
 `Library`/`Appl` nicht belegt (RTF=16431, MiniZip=16480,
@@ -45,13 +49,16 @@ DOCX=16481); vor Upstream endgültig klären.
 
 ## Zielumgebung und Test
 
-NC-Zielumgebung unter `Local/gbuild/localpc/ENSEMBLE`
-(per `buildbbx.pl` erzeugt, wie DOCX-Test), `odt.lib` als
-`SYSTEM\IMPEX\ODT.GEO` ablegen (MiniZip/zlib sind in `SYSTEM`
-vorhanden), Testdateien nach `DOCUMENT`, per DOSBox mit
-`bin/basebox.conf`-Konfiguration (Autoexec: `mount c:` auf
-`localpc`, `cd ENSEMBLE`, `GO`) unter Xvfb starten, GeoWrite >
-Import. Screenshots in `shots/`.
+Eigene Kopie der NC-Zielumgebung (`Local/gbuild/localpc`
+nach `/tmp/odt-test/localpc` kopiert, gemeinsame Umgebung
+unverändert), `odt.lib` als `SYSTEM\IMPEX\ODT.GEO` ablegen.
+In `SYSTEM` der ENSEMBLE-Kopie vorhanden und Voraussetzung:
+`MINIZIP.GEO`, `PNGLIB.GEO`, `IJGJPEG.GEO` (außerdem
+`COLOR.GEO`, `EXTGRAPH.GEO`). Testdateien nach `DOCUMENT`,
+per DOSBox mit `bin/basebox.conf`-Konfiguration (Autoexec:
+`mount c:` auf die Kopie, `cd ENSEMBLE`, `GO`) unter Xvfb
+starten, GeoWrite > Import. Screenshots in `shots/`
+(17–19: Bilder/Tabelle/Listen).
 
 ## Erkenntnisse (aus dem DOCX-Bau übernommen)
 
@@ -63,3 +70,34 @@ Import. Screenshots in `shots/`.
 - GeoWrite erwartet ein Seitenlayout im Transfer
   (`TTBH_pageSetup`), sonst KR-09.
 - GEOS-Zeichensatz-Tabelle wie DOCX/RTF (`charset.goc`).
+
+## Erkenntnisse Bilder/Tabellen/Listen (15.12.2026)
+
+- **Grafik-Chains an den Transfer-Header anhängen:** Der
+  Transfer-Header ist ein VMChainTree; `TT_RelocateGraphics`
+  (`Library/Text/TextTrans/ttReplace.asm`) korrigiert beim
+  Einfügen jede `VTG_vmChain` aus einer Tabelle direkt hinter
+  dem `TextTransferBlockHeader`. `TextFinishWithClipboardObject`
+  legt diese Tabelle nicht an – ohne sie wird die Chain mit
+  leeren Werten überschrieben und das Bild verschwindet
+  (Platz bleibt, Inhalt leer). `AttachGraphicChains` in
+  `imptproc.goc` legt einen größeren Header-Block an, hängt
+  die Grafik-Chains in Element-Array-Reihenfolge an und erhöht
+  `VMCT_count`, damit der Baum-Kopierer sie mitkopiert.
+- **Bitmap-Maße** stehen nicht am Anfang des VM-Blocks: erst
+  `HugeArrayDirectory`, dann `CBitmap` (EditableBitmap).
+  Lesen per `HugeArrayLockDir`; direktes `VMLock` + `Bitmap*`
+  liefert falsche Maße und winzig skalierte Bilder.
+- **Vorscan darf nicht extrahieren:** `UnzLocateFile` während
+  des content.xml-Vorscans zerstört dessen Strom; alle
+  weiteren Bilder gingen verloren. Erst hrefs sammeln, nach
+  dem Vorscan dekodieren (`DecodeCollectedImages`).
+- JPEG braucht `set_error_handler` aus dem JPEG-Translator
+  (nicht in `ijgjpeg.lib`); in `manager.asm` in einer Fixed
+  Resource übernommen.
+- Listen-Einzug: `VTPA_paraMargin` (erste Zeile, absolut)
+  und `VTPA_leftMargin` (Folgezeilen) beide setzen, sonst
+  wirkt der Einzug in GeoWrite nicht.
+- Tabellen: Tabstopps im Absatzformat (`VisTextMaxParaAttr`,
+  `VTPA_numberOfTabs` + `VTMPA_tabs[]`, Positionen in
+  Punkten × 8).

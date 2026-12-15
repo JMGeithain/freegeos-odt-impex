@@ -1,4 +1,4 @@
-# ODT-Import für GeoWrite (FreeGEOS) – MVP
+# ODT-Import für GeoWrite (FreeGEOS)
 
 Impex-Text-Translator, der OpenDocument-Text-Dokumente (`.odt`,
 LibreOffice/OpenOffice) direkt in GeoWrite importiert:
@@ -11,16 +11,27 @@ Analog zum DOCX-Import
 ZIP stromweise über MiniZip/zlib lesen, `content.xml` mit
 Streaming-Scanner auswerten, kein XML-Parser nötig.
 
-## Umfang (MVP)
+## Umfang
 
 - Erkennung über ZIP-Signatur, `mimetype`-Eintrag
   (`application/vnd.oasis.opendocument.text`) und `content.xml`;
   DOCX und andere ZIPs werden sauber abgelehnt.
 - Absätze (`text:p`), Überschriften (`text:h` mit
   `text:outline-level`, auch Heading-Stile), Spans (`text:span`,
-  `text:a`), Listen (`text:list`/`text:list-item`, verschachtelt,
-  Einzug + Aufzählungszeichen), Tabellen (Zellen als Absätze mit
-  Tab), `text:tab`, `text:line-break`, `text:s`.
+  `text:a`), `text:tab`, `text:line-break`, `text:s`.
+- **Listen** mit echten Labels aus den Listenstilen
+  (`text:list-style`, Bullet- und Number-Ebenen): Nummerierung
+  1/a/A/i/I mit Präfix/Suffix, Startwerten, verschachtelten
+  Ebenen, `text:continue-numbering`, Einzug je Ebene.
+- **Tabellen als echte Spalten**: jede Zeile ein Absatz, Zellen
+  durch Tab getrennt, Tabstopps aus den Spaltenbreiten
+  (absolut/relativ, auf Textbreite skaliert), Kopfzeile
+  (`table:table-header-rows`) fett, Zellenformatierung bleibt.
+- **Bilder** (PNG und JPEG, eingebettet unter `Pictures/`):
+  Vorscan sammelt die Bildereignisse, Bilder werden per
+  MiniZip in eine Temp-Datei extrahiert, mit pnglib/ijgjpeg
+  dekodiert und als Inline-Grafik in Frame-Größe (auf
+  Textbreite begrenzt) eingefügt. Max. 32 Bilder.
 - Formatierung aus benannten Stilen (`styles.xml`) und
   Automatikstilen (`content.xml`), inkl. Elternstilen:
   fett/kursiv/unterstrichen, Schriftgröße, Ausrichtung
@@ -30,16 +41,20 @@ Streaming-Scanner auswerten, kein XML-Parser nötig.
 - Fehlerfälle (kein ZIP, kein ODT, defekt) geben eine Meldung
   statt abzustürzen.
 
-Nicht im MVP: Bilder, Fußnoten, Textrahmen-/Anmerkungsinhalte
-(werden übersprungen), exakte Listen-Nummerierung, Seitenlayout
-des Originals.
+Grenzen: Fußnoten, Textrahmen-/Anmerkungsinhalte und
+Bildunterschriften werden übersprungen; verankerte Bilder
+werden inline eingefügt; SVG/EMF/WMF/GIF und externe Bilder
+werden übersprungen; verschachtelte Tabellen werden in die
+Zelle abgeflacht, mehrere Absätze je Zelle mit „ / “
+verbunden; max. 16 Tabellenspalten; Seitenlayout des
+Originals wird nicht übernommen.
 
 ## Dateien
 
 | Datei | Inhalt |
 |---|---|
 | `odt.gp`, `odt.rev` | Geode-Definition, Token `TLTX`, ID 16482 |
-| `manager.asm` | InfoResource „OpenDocument Text (ODT)“, `*.odt` |
+| `manager.asm` | InfoResource „OpenDocument Text (ODT)“, `*.odt`, plus JPEG-`set_error_handler` (Fixed Resource) |
 | `imptproc.goc` | Erkennung + Import (MiniZip, Textobjekt) |
 | `exptproc.goc` | Export-Stub (nicht unterstützt) |
 | `odtscan.c/.h` | Portabler Streaming-Scanner (host-testbar) |
@@ -54,23 +69,36 @@ des Originals.
    `Installed/Library/Breadbox/Impex/ODT/` (Vorlage DOCX/RTF).
 2. Mit den FreeGEOS-Werkzeugen bauen, Details in `BUILD.md`.
 3. Ergebnis `odt.lib` als `SYSTEM\IMPEX\ODT.GEO` in die
-   Zielinstallation kopieren. MiniZip/zlib müssen dort vorhanden
-   sein (werden mit FreeGEOS ausgeliefert, GeoZip nutzt sie).
+   Zielinstallation kopieren. Voraussetzungen in `SYSTEM`:
+   `MINIZIP.GEO`, `PNGLIB.GEO` und `IJGJPEG.GEO` (alle in der
+   geprüften FreeGEOS-ENSEMBLE-Installation vorhanden und von
+   den PNG-/JPEG-Translatoren genutzt). Fehlt eine davon,
+   lädt der Translator voraussichtlich gar nicht.
 4. GeoWrite starten, Datei > Importieren, `.odt` wählen.
 
 ## Stand
 
-15.12.2026: Library gebaut (`odt.lib` 8.322 Byte, SHA256
-`c2cd0cb47a62d7fe7ee5a5bf230ab1882c10c6367c1540c8f0da03ea5bee4cc4`;
-EC-Fassung `odtec.lib` 12.062 Byte, SHA256
-`78a6ea2a27b232197ac0ea68e391d6b005f5aa7965a00bd18698ae710c693b5f`)
-und in der FreeGEOS-Zielumgebung in GeoWrite getestet: echtes
-LibreOffice-ODT (Überschrift, Fett/Kursiv/Unterstrichen, Umlaute,
-Listen, Tabelle, Ausrichtung, Link), DOCX als Negativtest sauber
-abgelehnt. Host-Tests 16/16. Details: `BUILD.md`,
-`TESTBERICHT.md`, Screenshots in `shots/`.
+15.12.2026: um Bilder (PNG/JPEG), echte Tabellen-Spalten und
+Listen-Labels erweitert. Library gebaut (`odt.lib` 17.604 Byte,
+SHA256
+`aaef90e45fa60587fd1a9e169c70236d7ca87940c382a4419647b6798e066f77`;
+EC-Fassung `odtec.lib` 26.076 Byte, SHA256
+`a66e0cc602e8d4509a59a47e169ae5e9e4bcbf3a2603e74e4804bf0112954b96`)
+und in einer eigenen ENSEMBLE-Kopie in GeoWrite getestet:
+LibreOffice-ODT `tests/t13-lo.odt` mit PNG- und JPEG-Bild
+(sichtbar, Frame-Größe), Tabelle 3 Spalten × Kopfzeile + 3
+Zeilen spaltig, Aufzählung und nummerierte Liste mit
+Unterpunkten und Einzug, Umlaute. Host-Tests 38/38.
+Details: `BUILD.md`, `TESTBERICHT.md`, Screenshots
+`shots/17-t13-bilder.png`, `shots/18-t13-tabelle-listen.png`,
+`shots/19-t7-listen.png`. Kein GitHub-Upload (Entscheidung
+bei Johannes).
 
 ## Lizenz
 
 Apache 2.0 (wie FreeGEOS). ZIP-Lesen über die vorhandene
 MiniZip/zlib (`Library/Breadbox/MiniZip`, `Library/Breadbox/zlib`).
+
+Alle Quelldateien sind ausführlich auf Deutsch kommentiert: Jede
+größere Datei beginnt mit einer Leseanleitung, und die einzelnen
+Programmierschritte sind verständlich erklärt.
