@@ -343,7 +343,9 @@ struct Scanner {
  * -2 heisst leer, weil -1 schon "Dateiende" bedeutet.
  * para/baseChar sind die Attribute des laufenden Absatzes,
  * spanStack die geschachtelten Span-Formatierungen (hoechstens
- * 8 tief; tiefere Spans werden ignoriert, siehe handleTag).
+ * 8 tief; tiefere Spans werden ignoriert und in spanOverflow
+ * mitgezaehlt, damit ihre End-Tags die Tiefe nicht senken,
+ * siehe handleTag).
  * inPara/paraHasText steuern Leerzeilen, sawDocument merkt,
  * ob ueberhaupt ein ODF-Dokument gesehen wurde (Erfolgskriterium
  * des Hauptpasses).
@@ -353,6 +355,7 @@ struct Scanner {
     OdtCharAttr baseChar;    /* aus Absatzstil */
     OdtCharAttr spanStack[8];
     int spanDepth;
+    int spanOverflow;        /* ignorierte Spans jenseits der 8 Ebenen */
     int inPara, paraHasText, sawDocument;
     int curStyle;            /* Index in styles[], -1 = keiner */
     int curListStyle;        /* Index in listStyles[], -1 = keiner */
@@ -888,7 +891,7 @@ void beginPara(Scanner *s, char *tag, int heading)
  */
     if (s->inRow) {
         memset(&s->baseChar, 0, sizeof(s->baseChar));
-        s->spanDepth = 0;
+        s->spanDepth = 0; s->spanOverflow = 0;
         if (attrGet(tag, "text:style-name", val, sizeof(val)))
             applyStyle(val, 0, &s->baseChar, 0);
         if (s->inHeaderRows) s->baseChar.bold = 1;
@@ -914,7 +917,7 @@ void beginPara(Scanner *s, char *tag, int heading)
  */
     memset(&s->para, 0, sizeof(s->para));
     memset(&s->baseChar, 0, sizeof(s->baseChar));
-    s->spanDepth = 0;
+    s->spanDepth = 0; s->spanOverflow = 0;
     s->para.listLevel = -1;
     if (heading) {
         int lvl = attrInt(tag, "text:outline-level", 1);
@@ -943,14 +946,14 @@ void beginPara(Scanner *s, char *tag, int heading)
 void endPara(Scanner *s)
 {
     flushText(s);
-    if (s->inRow) { s->inPara = 0; s->spanDepth = 0; return; }
+    if (s->inRow) { s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0; return; }
     if (s->inPara) {
         if (!s->paraHasText) {           /* Leerzeile erhalten */
             emitGeos(s, ' '); flushText(s);
         }
         OdtHostParaEnd();
     }
-    s->inPara = 0; s->spanDepth = 0;
+    s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0;
 }
 
 /* Tabellenzeile beginnen: ein Absatz mit Tabstopps. */
@@ -964,7 +967,7 @@ void beginRow(Scanner *s)
 {
     memset(&s->para, 0, sizeof(s->para));
     memset(&s->baseChar, 0, sizeof(s->baseChar));
-    s->spanDepth = 0;
+    s->spanDepth = 0; s->spanOverflow = 0;
     s->para.listLevel = -1;
     s->para.inTableCell = 1;
     s->para.tableHeader = s->inHeaderRows;
@@ -984,7 +987,7 @@ void endRow(Scanner *s)
     flushText(s);
     if (!s->rowHasText) { emitGeos(s, ' '); flushText(s); }
     OdtHostParaEnd();
-    s->inRow = 0; s->inPara = 0; s->spanDepth = 0;
+    s->inRow = 0; s->inPara = 0; s->spanDepth = 0; s->spanOverflow = 0;
 }
 
 /* Prozent-Kodierung in href aufloesen (Pictures/Bild%201.png). */
@@ -1334,8 +1337,10 @@ void handleTag(Scanner *s, char *tag, int mode)
  * ihren Stil darauf an; das End-Tag nimmt sie wieder herunter.
  * Vorher wird der Text gemeldet, damit kein Lauf ueber die
  * Formatgrenze reicht. Ist der Stapel voll (8), wird der Span
- * ignoriert; sein End-Tag senkt die Tiefe trotzdem, ein
- * Altstand bei sehr tief geschachtelten Spans. text:tab,
+ * ignoriert, aber in spanOverflow mitgezaehlt: Sein End-Tag
+ * senkt dann nur diesen Zaehler und nicht die Tiefe, sonst
+ * wuerde die Formatierung der aeusseren Spans zu frueh
+ * abfallen (Regressionstest t14). text:tab,
  * text:line-break und text:s (Leerzeichen, Anzahl in text:c,
  * begrenzt auf 64) erzeugen die entsprechenden Zeichen, aber
  * nur in einem Absatz und nicht in verdeckten Zellen.
@@ -1354,8 +1359,9 @@ void handleTag(Scanner *s, char *tag, int mode)
                 if (attrGet(tag, "text:style-name", val, sizeof(val)))
                     applyStyle(val, 0, curChar(s), 0);
                 if (s->inRow && s->inHeaderRows) curChar(s)->bold = 1;
-            }
-        } else if (s->spanDepth > 0) s->spanDepth--;
+            } else s->spanOverflow++;   /* ignoriert, aber mitgezaehlt */
+        } else if (s->spanOverflow > 0) s->spanOverflow--;
+        else if (s->spanDepth > 0) s->spanDepth--;
     }
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:tab"))
         emitGeos(s, '\t');

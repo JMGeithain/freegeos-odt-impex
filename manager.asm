@@ -238,26 +238,26 @@ ASM_FIXED       segment resource
 ; stabil ist), aktuellen Registerzustand hineinschreiben,
 ; Speicher wieder entsperren und das Handle ueber den
 ; uebergebenen Zeiger zurueckgeben. Rueckgabe 0 heisst
-; "Fehlerbehandlung gesetzt"; DecodeJpeg in imptproc.goc
-; prueft genau darauf. SetDefaultConvention/
-; SetGeosConvention schalten die Aufrufkonvention fuer diese
-; eine Routine um, weil sie aus C (ijgjpeg-Erwartung) und
-; nicht in GEOS-Konvention gerufen wird.
-; Achtung, Altstand: Schlaegt MemAlloc fehl (BX = 0), wird
-; trotzdem 0 zurueckgegeben und das Null-Handle gespeichert;
-; der Aufrufer kann den Fehlschlag nicht erkennen. Nicht
-; stillschweigend geaendert, nur hier vermerkt.
+; "Fehlerbehandlung gesetzt", Rueckgabe 1 heisst
+; "Speichermangel, kein Kontext"; DecodeJpeg in
+; imptproc.goc prueft genau darauf und ueberspringt das
+; JPEG-Bild dann, statt mit einem Null-Handle weiterzu-
+; laufen. SetDefaultConvention/SetGeosConvention schalten
+; die Aufrufkonvention fuer diese eine Routine um, weil sie
+; aus C (ijgjpeg-Erwartung) und nicht in GEOS-Konvention
+; gerufen wird.
 _set_error_handler	proc far	errorContextP:fptr.word
 		uses	es, di
 		.enter
-; Kontextblock anfordern. tst bx / jz returnMem: Bei BX = 0
-; (kein Speicher) wird das Fuellen uebersprungen und direkt
-; das (Null-)Handle zurueckgegeben, siehe Anmerkung oben.
+; Kontextblock anfordern. tst bx / jz returnErr: Bei BX = 0
+; (kein Speicher) wird das Fuellen uebersprungen und der
+; Fehlschlag ehrlich gemeldet (Rueckgabe 1, Null-Handle),
+; damit DecodeJpeg das Bild ueberspringen kann.
 		mov	ax, size ErrorHandlerContext
 		mov	cx, ALLOC_DYNAMIC_LOCK
 		call	MemAlloc
 		tst	bx
-		jz	returnMem
+		jz	returnErr
 ; Registerzustand sichern: erst das alte ES in CX retten,
 ; dann ES auf den neuen Block zeigen lassen und alle Felder
 ; fuellen. BP, Ruecksprung-Offset und -Segment kommen aus dem
@@ -289,11 +289,22 @@ _set_error_handler	proc far	errorContextP:fptr.word
 ; Handle an den Aufrufer zurueckschreiben: errorContextP ist
 ; ein Far-Zeiger auf die Variable in DecodeJpeg, in die das
 ; Kontext-Handle gehoert. AX = 0 ist der Erfolgscode.
-returnMem:
 		mov	es, errorContextP.segment
 		mov	di, errorContextP.offset
 		mov	es:[di], bx
 		mov	ax, 0		; error handler set
+		.leave
+		ret
+; Fehlerausgang bei Speichermangel: Null-Handle zurueck-
+; schreiben (BX ist hier 0) und mit AX = 1 den Fehlschlag
+; melden. Ohne diese Meldung wuerde DecodeJpeg mit einem
+; leeren Kontext weiterlaufen und ein JPEG-Fehler spaeter
+; ins Leere springen.
+returnErr:
+		mov	es, errorContextP.segment
+		mov	di, errorContextP.offset
+		mov	es:[di], bx
+		mov	ax, 1		; kein Speicher, kein Kontext
 		.leave
 		ret
 _set_error_handler	endp

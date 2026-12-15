@@ -7,7 +7,8 @@ wurde, steht unten als offen.
 
 `tests/hosttest.c` + `tests/run_tests.py`, gebaut mit
 `gcc -O2 -o hosttest hosttest.c ../odtscan.c -lz`:
-**38/38 OK** (Stand Bilder/Tabellen/Listen).
+**45/45 OK** (Stand Bilder/Tabellen/Listen plus
+Alt-Fehler-Fixes).
 
 - `t1.odt` (synthetische ODT-Struktur): Überschrift Ebene 1,
   zentriert, fett 16 pt über Elternstil aus `styles.xml`
@@ -42,16 +43,29 @@ wurde, steht unten als offen.
 - `t13-lo.odt`: **LibreOffice-Datei mit PNG- und JPEG-Bild**,
   Tabelle 3 Spalten × Kopfzeile + 3 Zeilen, Aufzählung und
   nummerierte Liste mit Unterpunkten, Umlaute.
+- `t14.odt`: **Regression Span-Überlauf** – 10 verschachtelte
+  Spans (Stapel max. 8): Die ignorierten Spans 9/10 ändern
+  die Formatierung nicht, und nach ihren End-Tags bleibt die
+  Formatierung von Span 8 erhalten (mit dem alten Scanner
+  fiel sie auf Span 7 zurück, gegengeprüft). Folgeabsatz
+  unverändert.
+- `t15` (Quelltext-Prüfung, hostseitig nicht ausführbar):
+  `set_error_handler` in `manager.asm` springt bei
+  MemAlloc-Fehlschlag nach `returnErr` und meldet AX=1;
+  `DecodeJpeg` in `imptproc.goc` prüft Rückgabe und
+  Null-Handle und überspringt das Bild dann (Rückgabe 0).
+  Der echte Speichermangel-Fall ist damit nicht in GeoWrite
+  nachgestellt, nur der Fehlerpfad im Code geprüft.
 
 ## Build
 
 Library im FreeGEOS-Baum (`Library/Breadbox/Impex/ODT`) mit der
 vorhandenen Werkzeugkette gebaut (pmake per flock
 serialisiert), EXIT=0:
-`odt.lib` 17.604 Byte, SHA256
-`aaef90e45fa60587fd1a9e169c70236d7ca87940c382a4419647b6798e066f77`;
-`odtec.lib` 26.076 Byte, SHA256
-`a66e0cc602e8d4509a59a47e169ae5e9e4bcbf3a2603e74e4804bf0112954b96`.
+`odt.lib` 17.680 Byte, SHA256
+`d07ea030f445dcd183d92ca642ccaf84d4a22410e53d560d7a6874e6fbb50e6d`;
+`odtec.lib` 26.188 Byte, SHA256
+`fc8df5cbc1ca04f851dfaeff12b1db463d02aee9f7d90dace6c814067cf492a0`.
 Details in `BUILD.md`.
 
 ## GeoWrite-Test (Zielumgebung, DOSBox/Basebox-Konfiguration)
@@ -82,6 +96,13 @@ NC-Zielumgebung, `ODT.GEO` in `SYSTEM\IMPEX`, Testdateien in
 - `t7-lo.odt` erneut importiert (`shots/19-t7-listen.png`):
   Bullet-Liste mit Unterpunkt und Nummerierung 1./2. mit
   Einzug sichtbar korrekt.
+- **Nach den Alt-Fehler-Fixes** (neue `odt.lib`, Hash oben):
+  `TEST13.ODT` erneut per Auto-Detect importiert
+  (`shots/23-t13-bilder.png`, `shots/24-t13-listen.png`):
+  PNG- und JPEG-Bild sichtbar, Tabelle spaltig mit fetter
+  Kopfzeile, Aufzählung mit Unterpunkt, nummerierte Liste
+  1./2./Unterpunkte/3., Umlaute, Dokumentende erreicht,
+  kein Absturz.
 
 ## Offen / nicht verifiziert
 
@@ -96,7 +117,9 @@ NC-Zielumgebung, `ODT.GEO` in `SYSTEM\IMPEX`, Testdateien in
 - Voraussetzungen in der Zielinstallation: `MINIZIP.GEO`,
   `PNGLIB.GEO`, `IJGJPEG.GEO` in `SYSTEM` (in der geprüften
   ENSEMBLE-Installation vorhanden); fehlen sie, lädt der
-  Translator voraussichtlich gar nicht. Auf Johannes' System
+  Translator voraussichtlich gar nicht. Der Import (Stand
+  Bilder/Tabellen/Listen) ist auf Johannes' System bestätigt;
+  der neue Stand mit den beiden Alt-Fehler-Fixes ist dort
   noch nicht getestet.
 - Token-ID 16482 vor Upstream endgültig bestätigen.
 - Export bewusst nicht unterstützt.

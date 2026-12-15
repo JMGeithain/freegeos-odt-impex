@@ -33,11 +33,12 @@ cd $ROOT_DIR/Installed/Library/Breadbox/Impex/ODT
 pmake MAKE=$ROOT_DIR/bin/pmake full lib
 ```
 
-Ergebnis 15.12.2026 (Bilder/Tabellen/Listen), EXIT=0:
-`odt.geo` 17.604 Byte (hier als `odt.lib`), SHA256
-`aaef90e45fa60587fd1a9e169c70236d7ca87940c382a4419647b6798e066f77`;
-`odtec.geo` 26.076 Byte (`odtec.lib`), SHA256
-`a66e0cc602e8d4509a59a47e169ae5e9e4bcbf3a2603e74e4804bf0112954b96`.
+Ergebnis 15.12.2026 (Bilder/Tabellen/Listen, plus
+Alt-Fehler-Fixes JPEG-Fehlerpfad und Span-Überlauf), EXIT=0:
+`odt.geo` 17.680 Byte (hier als `odt.lib`), SHA256
+`d07ea030f445dcd183d92ca642ccaf84d4a22410e53d560d7a6874e6fbb50e6d`;
+`odtec.geo` 26.188 Byte (`odtec.lib`), SHA256
+`fc8df5cbc1ca04f851dfaeff12b1db463d02aee9f7d90dace6c814067cf492a0`.
 Bei Parallelbetrieb pmake mit
 `flock /tmp/freegeos-build.lock -c '...'` serialisieren.
 `odt.gp` bindet zusätzlich `extgraph`, `color`, `pnglib`,
@@ -58,7 +59,7 @@ In `SYSTEM` der ENSEMBLE-Kopie vorhanden und Voraussetzung:
 per DOSBox mit `bin/basebox.conf`-Konfiguration (Autoexec:
 `mount c:` auf die Kopie, `cd ENSEMBLE`, `GO`) unter Xvfb
 starten, GeoWrite > Import. Screenshots in `shots/`
-(17–19: Bilder/Tabelle/Listen).
+(17–19 und 23–24: Bilder/Tabelle/Listen).
 
 ## Erkenntnisse (aus dem DOCX-Bau übernommen)
 
@@ -94,7 +95,14 @@ starten, GeoWrite > Import. Screenshots in `shots/`
   dem Vorscan dekodieren (`DecodeCollectedImages`).
 - JPEG braucht `set_error_handler` aus dem JPEG-Translator
   (nicht in `ijgjpeg.lib`); in `manager.asm` in einer Fixed
-  Resource übernommen.
+  Resource übernommen. Anders als die Vorlage meldet unsere
+  Fassung einen MemAlloc-Fehlschlag mit Rückgabe 1 (Vorlage:
+  Erfolg mit Null-Handle); `DecodeJpeg` überspringt das Bild
+  dann, statt mit leerem Fehlerkontext weiterzulaufen.
+- Span-Stapel (`odtscan.c`) fasst 8 Ebenen; tiefere Spans
+  werden ignoriert, aber in `spanOverflow` mitgezählt, damit
+  ihre End-Tags die Tiefe nicht senken (Regressionstest
+  `tests/t14.odt`).
 - Listen-Einzug: `VTPA_paraMargin` (erste Zeile, absolut)
   und `VTPA_leftMargin` (Folgezeilen) beide setzen, sonst
   wirkt der Einzug in GeoWrite nicht.

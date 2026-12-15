@@ -79,20 +79,25 @@ Originals wird nicht übernommen.
 ## Stand
 
 15.12.2026: um Bilder (PNG/JPEG), echte Tabellen-Spalten und
-Listen-Labels erweitert. Library gebaut (`odt.lib` 17.604 Byte,
-SHA256
-`aaef90e45fa60587fd1a9e169c70236d7ca87940c382a4419647b6798e066f77`;
-EC-Fassung `odtec.lib` 26.076 Byte, SHA256
-`a66e0cc602e8d4509a59a47e169ae5e9e4bcbf3a2603e74e4804bf0112954b96`)
-und in einer eigenen ENSEMBLE-Kopie in GeoWrite getestet:
+Listen-Labels erweitert; der Import ist auf Johannes' System
+bestätigt. Danach zwei Alt-Fehler behoben: `set_error_handler`
+(`manager.asm`) meldet einen MemAlloc-Fehlschlag jetzt ehrlich
+(Rückgabe 1 statt Erfolg mit Null-Handle), `DecodeJpeg`
+überspringt das JPEG-Bild dann sauber; der Span-Stapel
+(`odtscan.c`, max. 8) zählt ignorierte tiefere Spans in
+`spanOverflow` mit, damit ihre End-Tags die Formatierung der
+äußeren Spans nicht zu früh abfallen lassen. Library neu
+gebaut (`odt.lib` 17.680 Byte, SHA256 `d07ea030f445dcd183d92ca642ccaf84d4a22410e53d560d7a6874e6fbb50e6d`;
+EC-Fassung `odtec.lib` 26.188 Byte, SHA256 `fc8df5cbc1ca04f851dfaeff12b1db463d02aee9f7d90dace6c814067cf492a0`) und in
+einer eigenen ENSEMBLE-Kopie in GeoWrite getestet:
 LibreOffice-ODT `tests/t13-lo.odt` mit PNG- und JPEG-Bild
 (sichtbar, Frame-Größe), Tabelle 3 Spalten × Kopfzeile + 3
 Zeilen spaltig, Aufzählung und nummerierte Liste mit
-Unterpunkten und Einzug, Umlaute. Host-Tests 38/38.
+Unterpunkten und Einzug, Umlaute. Host-Tests 45/45
+(inkl. Span-Überlauf-Regression `t14`).
 Details: `BUILD.md`, `TESTBERICHT.md`, Screenshots
-`shots/17-t13-bilder.png`, `shots/18-t13-tabelle-listen.png`,
-`shots/19-t7-listen.png`. Kein GitHub-Upload (Entscheidung
-bei Johannes).
+`shots/23-t13-bilder.png`, `shots/24-t13-listen.png`.
+Kein GitHub-Upload (Entscheidung bei Johannes).
 
 ## Lizenz
 

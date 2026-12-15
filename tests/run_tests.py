@@ -263,5 +263,64 @@ check("t13 tabelle kopf+spalten", "hdr=1" in out and "tabs=2 173 286" in out
 check("t13 listen", "label=[<A5> ]" in out and "label=[1. ]" in out
       and "label=[3. ]" in out and "Unterpunkt zwei" in out, out)
 
+# 14: Regression Span-Ueberlauf - mehr als 8 verschachtelte Spans.
+# Die Spans 1-4 schalten fett/kursiv/unterstrichen/20pt ein, die
+# Spans 5-8 schalten alles wieder aus bzw. auf 8pt. Span 9 und 10
+# liegen jenseits des Stapels (max. 8) und werden ignoriert; ihre
+# End-Tags duerfen die Tiefe nicht senken, sonst faellt MITTE auf
+# die Formatierung von Span 7 zurueck (unterstrichen, 20pt).
+p = os.path.join(HERE, "t14.odt")
+def span(style, inner):
+    return f'<text:span text:style-name="{style}">{inner}</text:span>'
+inner = span("OvB", span("OvI", "TIEF")) + "MITTE"
+for st in ("S8", "NoU", "NoI", "NoB"):
+    inner = span(st, inner)
+inner = "OBEN" + inner + "DANACH"
+for st in ("S20", "U", "I", "B"):
+    inner = span(st, inner)
+odt(p, f'<text:p>{inner}</text:p><text:p>Normal '
+       '<text:span text:style-name="B">fett</text:span> weiter</text:p>',
+    autostyles=
+    '<style:style style:name="B" style:family="text">'
+    '<style:text-properties fo:font-weight="bold"/></style:style>'
+    '<style:style style:name="I" style:family="text">'
+    '<style:text-properties fo:font-style="italic"/></style:style>'
+    '<style:style style:name="U" style:family="text">'
+    '<style:text-properties style:text-underline-style="solid"/></style:style>'
+    '<style:style style:name="S20" style:family="text">'
+    '<style:text-properties fo:font-size="20pt"/></style:style>'
+    '<style:style style:name="NoB" style:family="text">'
+    '<style:text-properties fo:font-weight="normal"/></style:style>'
+    '<style:style style:name="NoI" style:family="text">'
+    '<style:text-properties fo:font-style="normal"/></style:style>'
+    '<style:style style:name="NoU" style:family="text">'
+    '<style:text-properties style:text-underline-style="none"/></style:style>'
+    '<style:style style:name="S8" style:family="text">'
+    '<style:text-properties fo:font-size="8pt"/></style:style>'
+    '<style:style style:name="OvB" style:family="text">'
+    '<style:text-properties fo:font-weight="bold" fo:font-size="30pt"/></style:style>'
+    '<style:style style:name="OvI" style:family="text">'
+    '<style:text-properties fo:font-style="italic"/></style:style>')
+rc, out = run(p)
+check("t14 rc+oben", rc == 0 and "RUN b=1 i=1 u=1 sz=40 [OBEN]" in out, out)
+check("t14 ueberlauf ignoriert", "RUN b=0 i=0 u=0 sz=16 [TIEF]" in out, out)
+check("t14 mitte bleibt span8", "RUN b=0 i=0 u=0 sz=16 [MITTE]" in out, out)
+check("t14 danach aussen", "RUN b=1 i=1 u=1 sz=40 [DANACH]" in out, out)
+check("t14 folgeabsatz ok", "RUN b=1 i=0 u=0 sz=0 [fett]" in out, out)
+
+# 15: JPEG-Fehlerpfad (hostseitig nur als Quelltext-Pruefung):
+# set_error_handler muss MemAlloc-Fehlschlag mit AX=1 melden
+# (returnErr), DecodeJpeg muss darauf mit Bild ueberspringen
+# (return 0) reagieren und das Null-Handle mitpruefen.
+asm = open(os.path.join(HERE, "..", "manager.asm")).read()
+goc = open(os.path.join(HERE, "..", "imptproc.goc")).read()
+check("t15 asm meldet speichermangel",
+      "jz\treturnErr" in asm and "returnErr:" in asm
+      and "mov\tax, 1" in asm, asm[-2000:])
+check("t15 decodejpeg ueberspringt bild",
+      "errorHandlerContext = 0;" in goc
+      and "errorHandlerContext) {" in goc
+      and "jpeg_destroy_decompress(&cinfo);" in goc, goc[:2000])
+
 print("FEHLER:", len(fails))
 sys.exit(1 if fails else 0)
