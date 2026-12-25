@@ -131,3 +131,18 @@ Erweiterung ist **nicht hochgeladen** – erst nach Johannes'
 Freigabe (und idealerweise seinem Test auf seinem System).
 Später ggf. Upstream-PR an bluewaysw/pcgeos zusammen mit dem
 DOCX-Translator.
+
+## Stand 25.12.2026: farbiger Text
+
+Das Listenzeichen bekommt jetzt ein eigenes Zeichenformat; vorher
+erbte es das des Textes davor.
+
+`odt.lib` 18.296 Byte, SHA256
+`82aa68c7b7510a3300eb7cb0c1c11d34fb5a22fd4b0a21dba466a0bcf4248046`;
+`odtec.lib` 27.028 Byte, SHA256
+`5ef64f67996956096ec0f0effa0b86e55a3a9a88283353f552ebe3358daf1431`.
+Host-Tests 54/54. In GeoWrite geprüft (FreeGEOS CI-latest in DOSBox,
+64K-Farben): Import mit Farben
+(`shots/90-farben.png`). Die EC-Fassung ist gebaut, aber nicht
+in GeoWrite getestet. Die benötigten Library-Protokolle sind
+dieselben wie am 15.12.2026.

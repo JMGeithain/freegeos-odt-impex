@@ -557,6 +557,23 @@ void ApplyPara(SinkCtx *s)
     s->paraPending = 0;
 }
 
+/* Schriftfarbe in ein GEOS-Zeichenformat eintragen. GEOS legt
+ * Farben als ColorQuad ab: CQ_info sagt, ob CQ_redOrIndex ein
+ * Index der 16 Standardfarben ist (CF_INDEX) oder der Rotanteil
+ * einer Echtfarbe (CF_RGB, dazu CQ_green/CQ_blue). Der Bild-
+ * schirm- oder Druckertreiber nimmt bei weniger Farben selbst
+ * die naechstliegende.
+ * Ohne Farbangabe bleibt das Schwarz der Vorgabe stehen.
+ */
+void ApplyColor(VisTextCharAttr *ca, const OdtColor *col)
+{
+    if (col->state != ODT_COLOR_RGB) return;
+    ca->VTCA_color.CQ_redOrIndex = col->red;
+    ca->VTCA_color.CQ_info = CF_RGB;
+    ca->VTCA_color.CQ_green = col->green;
+    ca->VTCA_color.CQ_blue = col->blue;
+}
+
 /* Absatz physisch beginnen (Trenner, Attribute, Listenlabel). */
 /* Den gemerkten Absatz physisch beginnen, sobald erster Inhalt
  * (Text oder Bild) kommt: Absatztrenner schreiben (ausser vor
@@ -568,7 +585,9 @@ void ApplyPara(SinkCtx *s)
  * Einfuegeoperationen Positionen in Zeichen brauchen.
  * MSG_VIS_TEXT_APPEND_PTR haengt Text ans Ende an; das
  * Trennzeichen ist ein Carriage Return, wie GEOS Absaetze
- * trennt.
+ * trennt. Das Label bekommt die Standardschrift und die Farbe
+ * des Absatzstils; ohne eigenes Zeichenformat wuerde es die
+ * Farbe des Textes davor erben.
  */
 void EnsureParaStarted(SinkCtx *s)
 {
@@ -580,6 +599,10 @@ void EnsureParaStarted(SinkCtx *s)
     s->firstPara = 0;
     ApplyPara(s);
     if (s->para.listLevel >= 0 && s->para.listLabel[0]) {
+        static VisTextCharAttr defCa = CHAR_ATTR_FONT_SIZE(FID_DTC_URW_ROMAN, 12);
+        VisTextCharAttr ca = defCa;
+        ApplyColor(&ca, &s->para.color);
+        @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
         @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(s->para.listLabel, 0);
         s->curPos += strlen(s->para.listLabel);
     }
@@ -594,7 +617,8 @@ void EnsureParaStarted(SinkCtx *s)
  * eine einfache Setzung ohne dokumentierte Herleitung.
  * Fett gilt, wenn der Lauf fett ist oder der Absatz eine
  * Ueberschrift oder eine Tabellen-Kopfzeile ist; kursiv und
- * unterstrichen kommen nur aus dem Lauf. Die Attribute werden
+ * unterstrichen kommen nur aus dem Lauf, die Schriftfarbe
+ * traegt ApplyColor ein. Die Attribute werden
  * mit MSG_VIS_TEXT_SET_CHAR_ATTR an der Einfuegeposition
  * gesetzt, bevor der Text angehaengt wird, damit sie fuer den
  * neuen Text gelten.
@@ -613,6 +637,7 @@ void OdtHostTextRun(const char *text, const OdtCharAttr *attr)
         ca.VTCA_textStyles |= TS_BOLD;
     if (attr->italic)    ca.VTCA_textStyles |= TS_ITALIC;
     if (attr->underline) ca.VTCA_textStyles |= TS_UNDERLINE;
+    ApplyColor(&ca, &attr->color);
     @call s->textObj::MSG_VIS_TEXT_SET_CHAR_ATTR(&ca, s->curPos, s->curPos);
     @call s->textObj::MSG_VIS_TEXT_APPEND_PTR(text, 0);
     s->curPos += strlen(text);

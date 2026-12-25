@@ -94,7 +94,10 @@ void OdtHostParaBegin(const OdtParaAttr *p)
            p->inTableCell, p->tableHeader);
     { const unsigned char *q = (const unsigned char *)p->listLabel;
       for (; *q; q++) { if (*q >= 0x20 && *q < 0x7F) putchar(*q); else printf("<%02X>", *q); } }
-    printf("] tabs=%d", p->nTabStops);
+    printf("]");
+    if (p->listLabel[0] && p->color.state == ODT_COLOR_RGB)
+        printf(" col=%02X%02X%02X", p->color.red, p->color.green, p->color.blue);
+    printf(" tabs=%d", p->nTabStops);
     for (i = 0; i < p->nTabStops; i++) printf(" %d", p->tabStops[i]);
     printf("\n");
 }
@@ -105,7 +108,10 @@ void OdtHostImage(int w, int h)
 void OdtHostTextRun(const char *t, const OdtCharAttr *a)
 {
     const unsigned char *p = (const unsigned char *)t;
-    printf("RUN b=%d i=%d u=%d sz=%d [", a->bold, a->italic, a->underline, a->sizeHalfPoints);
+    printf("RUN b=%d i=%d u=%d sz=%d", a->bold, a->italic, a->underline, a->sizeHalfPoints);
+    if (a->color.state == ODT_COLOR_RGB)   /* Farbe nur, wenn gesetzt */
+        printf(" col=%02X%02X%02X", a->color.red, a->color.green, a->color.blue);
+    printf(" [");
     for (; *p; p++) { if (*p >= 0x20 && *p < 0x7F) putchar(*p); else printf("<%02X>", *p); }
     printf("]\n");
 }

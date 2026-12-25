@@ -36,6 +36,11 @@ Streaming-Scanner auswerten, kein XML-Parser nötig.
   Automatikstilen (`content.xml`), inkl. Elternstilen:
   fett/kursiv/unterstrichen, Schriftgröße, Ausrichtung
   (links/zentriert/rechts/Blocksatz).
+- Schriftfarbe (`fo:color`) aus benannten und Automatikstilen,
+  inkl. Elternstilen, Spans und Links; auch
+  Listenzeichen und Tabellenzellen. Echtfarben (RGB), weniger
+  Farben rechnet der Treiber selbst um. Fast weißer Text wird
+  schwarz, weil sein dunkler Hintergrund nicht mitkommt.
 - UTF-8 → GEOS-Zeichensatz, Umlaute/ß korrekt.
 - Nur Import; Export meldet sauber „nicht unterstützt“.
 - Fehlerfälle (kein ZIP, kein ODT, defekt) geben eine Meldung
@@ -98,6 +103,21 @@ Unterpunkten und Einzug, Umlaute. Host-Tests 45/45
 Details: `BUILD.md`, `TESTBERICHT.md`, Screenshots
 `shots/23-t13-bilder.png`, `shots/24-t13-listen.png`.
 Kein GitHub-Upload (Entscheidung bei Johannes).
+
+## Stand 25.12.2026: farbiger Text
+
+Das Listenzeichen bekommt jetzt ein eigenes Zeichenformat; vorher
+erbte es das des Textes davor.
+
+`odt.lib` 18.296 Byte, SHA256
+`82aa68c7b7510a3300eb7cb0c1c11d34fb5a22fd4b0a21dba466a0bcf4248046`;
+`odtec.lib` 27.028 Byte, SHA256
+`5ef64f67996956096ec0f0effa0b86e55a3a9a88283353f552ebe3358daf1431`.
+Host-Tests 54/54. In GeoWrite geprüft (FreeGEOS CI-latest in DOSBox,
+64K-Farben): Import mit Farben
+(`shots/90-farben.png`). Die EC-Fassung ist gebaut, aber nicht
+in GeoWrite getestet. Die benötigten Library-Protokolle sind
+dieselben wie am 15.12.2026.
 
 ## Lizenz
 

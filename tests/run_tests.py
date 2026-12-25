@@ -322,5 +322,49 @@ check("t15 decodejpeg ueberspringt bild",
       and "errorHandlerContext) {" in goc
       and "jpeg_destroy_decompress(&cinfo);" in goc, goc[:2000])
 
+# 16: Schriftfarben: Span, Elternstil, "automatisch", Weiss,
+# Listenlabel, Tabellenzelle, Link
+def ts(name, props, parent=""):
+    par = f' style:parent-style-name="{parent}"' if parent else ""
+    return (f'<style:style style:name="{name}" style:family="text"{par}>'
+            f'<style:text-properties {props}/></style:style>')
+p = os.path.join(HERE, "t16.odt")
+odt(p, '<text:p text:style-name="PBlau">Absatz<text:span text:style-name="TRot">Rot</text:span>'
+       '<text:span text:style-name="TFett">Fett</text:span>'
+       '<text:span text:style-name="TAuto">Auto</text:span>'
+       '<text:span text:style-name="TWeiss">Weiss</text:span>'
+       '<text:a text:style-name="Link">Verweis</text:a></text:p>'
+       '<text:p>Schwarz</text:p>'
+       '<text:list text:style-name="L1"><text:list-item><text:p text:style-name="PBlau">Punkt</text:p></text:list-item></text:list>'
+       '<table:table><table:table-column/><table:table-column/><table:table-row>'
+       '<table:table-cell><text:p text:style-name="PBlau">Zelle</text:p></table:table-cell>'
+       '<table:table-cell><text:p><text:span text:style-name="TRot">ZelleRot</text:span></text:p></table:table-cell>'
+       '</table:table-row></table:table>',
+    ts("TRot", 'fo:color="#ff0000"') + ts("TFett", 'fo:font-weight="bold"')
+    + ts("TAuto", 'fo:color="#00ff00" style:use-window-font-color="true"')
+    + ts("TWeiss", 'fo:color="#ffffff"')
+    + '<style:style style:name="PBlau" style:family="paragraph" style:parent-style-name="Basis"/>'
+    + '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-suffix="." style:num-format="1"/></text:list-style>',
+    '<style:style style:name="Basis" style:family="paragraph"><style:text-properties fo:color="#2F5496"/></style:style>'
+    + ts("Link", 'fo:color="#0563c1"'))
+rc, out = run(p)
+def lauf(text):          # Zeile des Laufs mit diesem Text
+    return next((l for l in out.splitlines() if l.startswith("RUN") and l.endswith(f"[{text}]")), "")
+check("t16 farbe am text", rc == 0 and "col=FF0000" in lauf("Rot"), out)
+check("t16 elternstil", "col=2F5496" in lauf("Absatz") and "col=2F5496" in lauf("Fett"), out)
+check("t16 auto und weiss schwarz", lauf("Auto") and "col=" not in lauf("Auto")
+      and lauf("Weiss") and "col=" not in lauf("Weiss"), out)
+check("t16 folgeabsatz schwarz", lauf("Schwarz") and "col=" not in lauf("Schwarz"), out)
+check("t16 link", "col=0563C1" in lauf("Verweis"), out)
+check("t16 listenlabel", "label=[1. ] col=2F5496" in out, out)
+check("t16 tabellenzelle", "col=2F5496" in lauf("Zelle") and "col=FF0000" in lauf("ZelleRot"), out)
+
+# 17: von LibreOffice geschriebenes ODT mit Farben (t17-lo.odt)
+rc, out = run(os.path.join(HERE, "t17-lo.odt"))
+check("t17 libreoffice farben", rc == 0 and "col=FF0000" in lauf("rot")
+      and "col=0000FF" in lauf("blau") and "col=00B050" in lauf("hellgruen")
+      and "col=ED7D31" in lauf("orange"), out)
+check("t17 ueberschrift aus vorlage", "col=" in lauf("Farbiger Text in GeoWrite"), out)
+
 print("FEHLER:", len(fails))
 sys.exit(1 if fails else 0)
