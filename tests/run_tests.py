@@ -366,5 +366,14 @@ check("t17 libreoffice farben", rc == 0 and "col=FF0000" in lauf("rot")
       and "col=ED7D31" in lauf("orange"), out)
 check("t17 ueberschrift aus vorlage", "col=" in lauf("Farbiger Text in GeoWrite"), out)
 
+# 18: Zeilenumbruch wird ein Absatzende, in Tabellen Leerzeichen; Euro
+p = os.path.join(HERE, "t18.odt")
+odt(p, '<text:p>eins<text:line-break/>zwei \u20ac</text:p>'
+       '<table:table><table:table-column/><table:table-row><table:table-cell>'
+       '<text:p>a<text:line-break/>b</text:p></table:table-cell></table:table-row></table:table>')
+rc, out = run(p)
+check("t18 umbruch+euro", rc == 0 and "[<0D>zwei <DB>]" in out and "<0A>" not in out, out)
+check("t18 umbruch in tabelle", "[ b]" in out, out)
+
 print("FEHLER:", len(fails))
 sys.exit(1 if fails else 0)

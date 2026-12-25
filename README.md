@@ -102,7 +102,6 @@ Unterpunkten und Einzug, Umlaute. Host-Tests 45/45
 (inkl. Span-Überlauf-Regression `t14`).
 Details: `BUILD.md`, `TESTBERICHT.md`, Screenshots
 `shots/23-t13-bilder.png`, `shots/24-t13-listen.png`.
-Kein GitHub-Upload (Entscheidung bei Johannes).
 
 ## Stand 25.12.2026: farbiger Text
 
@@ -118,6 +117,23 @@ Host-Tests 54/54. In GeoWrite geprüft (FreeGEOS CI-latest in DOSBox,
 (`shots/90-farben.png`). Die EC-Fassung ist gebaut, aber nicht
 in GeoWrite getestet. Die benötigten Library-Protokolle sind
 dieselben wie am 15.12.2026.
+
+## Stand 25.12.2026 (abends): Korrekturen
+
+- „€“ wurde als „?“ eingelesen.
+- Zeilenumbrüche im Absatz (`text:line-break`) gingen verloren. Sie
+  werden jetzt ein Absatzende, in Tabellenzellen ein Leerzeichen.
+- Graustufen-JPEGs fehlten.
+- Große JPEGs werden beim Einlesen auf das Doppelte der Anzeigegröße
+  verkleinert, sonst droht „Document too big“ bei mehreren Fotos.
+
+`odt.lib` 18.764 Byte, SHA256
+`3de92b44c15158c9608e1700dd6230b3b6ecb7dc717a8e474740d2b60f16bc00`;
+`odtec.lib` 27.704 Byte, SHA256
+`5002cc2bfa6248efac87a80e14db8514fd7361ac27665a114f44180e2c0d7120`.
+Host-Tests 56/56. In GeoWrite geprüft (FreeGEOS CI-latest, DOSBox,
+64K-Farben), auch mit der EC-Fassung: Dokument mit acht PNG- und
+JPEG-Bildern (`shots/91-euro-umbruch.png`).
 
 ## Lizenz
 

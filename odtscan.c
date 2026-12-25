@@ -117,6 +117,7 @@ unsigned char OdtUnicodeToGeos(unsigned long cp)
         {0x201A,0xE2},{0x201C,0xD2},{0x201D,0xD3},{0x201E,0xE3},
         {0x2020,0xA0},{0x2021,0xE0},{0x2022,0xA5},{0x2026,0xC9},
         {0x2030,0xE4},{0x2039,0xDC},{0x203A,0xDD},{0x2122,0xAA},
+        {0x20AC,0xDB},   /* Euro = C_EURO_CHAR in char.def */
     };
     unsigned i;
 /* Schnellwege vor der Tabellensuche: druckbares ASCII und die
@@ -1386,6 +1387,10 @@ void handleTag(Scanner *s, char *tag, int mode)
  * text:line-break und text:s (Leerzeichen, Anzahl in text:c,
  * begrenzt auf 64) erzeugen die entsprechenden Zeichen, aber
  * nur in einem Absatz und nicht in verdeckten Zellen.
+ * Ein Umbruch wird '\r', also ein Absatzende: GeoWrite kennt
+ * keinen Umbruch innerhalb eines Absatzes, '\n' zeigte es gar
+ * nicht an. In Tabellen waere damit die Zeile zerrissen, dort
+ * wird er ein Leerzeichen.
  */
     /* --- Absaetze und Spans --- */
     if (!endTag && !strcmp(name, "text:p")) beginPara(s, tag, 0);
@@ -1408,7 +1413,7 @@ void handleTag(Scanner *s, char *tag, int mode)
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:tab"))
         emitGeos(s, '\t');
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:line-break"))
-        emitGeos(s, '\n');
+        emitGeos(s, s->inRow ? ' ' : '\r');
     else if (!endTag && s->inPara && !s->inCoveredCell && !strcmp(name, "text:s")) {
         int n = attrInt(tag, "text:c", 1), i;
         if (n > 64) n = 64;
