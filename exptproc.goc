@@ -15,10 +15,13 @@
  *                                  Format Nummer (Token) Y
  *     TTBH_...AttrElements         die Formate selbst (ElementArray)
  *     TTBH_pageSetup               Seitenformat, von GeoWrite ergaenzt
+ *     TTBH_headerFooter            Kopf- und Fusszeile, siehe unten
  *   Es wird direkt gelesen, ein eigenes Textobjekt ist nicht noetig.
  * - ZIP schreibt MiniZip, PNG die pnglib; beide gehoeren zu FreeGEOS.
- * - Kopf- und Fusszeilen sowie frei auf der Seite liegende Grafik
- *   uebergibt GeoWrite beim Export nicht. Sie fehlen deshalb.
+ * - Kopf- und Fusszeile haben je ein eigenes Transfer Item mit eigenen
+ *   Formaten. Nur ein erweitertes GeoWrite uebergibt sie; bei einem
+ *   aelteren fehlen sie, sonst aendert sich nichts.
+ * - Frei auf der Seite liegende Grafik uebergibt GeoWrite nicht.
  */
 @include <stdapp.goh>
 @include <Objects/vTextC.goh>
@@ -42,6 +45,41 @@
 /* ---- Zustand eines Exports ----
  * static: Die Library ist "single", Impex ruft sie nacheinander auf. */
 
+/* Kopf- und Fusszeile, wie GeoWrite sie an das Transfer Item haengt.
+ * Entspricht HeaderFooterInfo in neueren Fassungen von vTextC.goh; hier
+ * noch einmal, damit sich die Library auch mit aelteren SDKs bauen
+ * laesst. */
+typedef struct {
+    VMChainTree tree;
+    VMChain header, footer;  /* TextTransferBlockHeader oder 0 */
+    word section;            /* aus diesem Abschnitt, 0 = erster */
+    PageSetupInfo pageSetup; /* Seitenformat dieses Abschnitts */
+    Rectangle headerBounds;  /* Lage auf der Seite in Punkt */
+    Rectangle footerBounds;
+    word reserved[8];
+} HeaderFooterBlock;
+
+/* Das Feld TTBH_headerFooter steht hinter TTBH_pageSetup; aeltere SDKs
+ * nennen den Platz TTBH_reservedVM[0]. */
+#define HEADER_FOOTER(header) ((&(header)->TTBH_pageSetup)[1])
+
+/* Ein Textteil: Haupttext, Kopf- oder Fusszeile (GW_BODY, ...) */
+typedef struct {
+    VMBlockHandle text; /* HugeArray mit den Zeichen, 0 = Teil fehlt */
+    dword length;
+    VMBlockHandle charRuns, paraRuns, graphicRuns; /* wo welches Format gilt */
+    VMBlockHandle charElements, paraElements, graphicElements; /* die Formate */
+    long leftShift, rightShift; /* Rahmen gegen den Textrand versetzt, 1/8 Punkt */
+} TextPart;
+
+/* Jeder Teil zaehlt seine Formate (Tokens) ab 0. Damit sie im Kern
+ * eindeutig sind, steht in den beiden oberen Bits, wem sie gehoeren:
+ * 0 = Haupttext, 1 = Kopfzeile, 2 = Fusszeile. */
+#define PART_SHIFT      14
+#define TOKEN_MASK      0x3fff
+#define PART_TAG(part)  ((word)((part) == GW_BODY ? 0 : (part) + 1) << PART_SHIFT)
+#define TOKEN_PART(tok) (((tok) >> PART_SHIFT) ? ((tok) >> PART_SHIFT) - 1 : GW_BODY)
+
 /* Lauf durch ein ...Runs-HugeArray: token gilt bis vor Position next */
 typedef struct {
     VMBlockHandle runs; /* 0 = gibt es nicht */
@@ -50,13 +88,14 @@ typedef struct {
 } RunCursor;
 
 static VMFileHandle transferFile; /* Datei mit dem Transfer Item */
-static VMBlockHandle textBlock;   /* HugeArray mit den Zeichen */
-static VMBlockHandle charElements, paraElements, graphicElements; /* die Formate */
-static RunCursor charCursor, paraCursor, graphicCursor;           /* wo welches gilt */
-static dword readPos, textLength; /* Leseposition, Textlaenge */
-static char *lockedText;          /* gesperrtes Textstueck oder 0 */
-static MemHandle zipDesc;         /* MiniZip-Deskriptor */
-static MemHandle coreMemory;      /* Arbeitsspeicher des Kerns */
+static TextPart textParts[3];     /* Kopfzeile, Fusszeile, Haupttext */
+static int readPart;              /* der gerade gelesene Teil */
+static dword readPos;             /* Leseposition darin */
+static RunCursor charCursor, paraCursor, graphicCursor; /* wo welches Format gilt */
+static word contentWidth;    /* Seite ohne Raender, 1/8 Punkt */
+static char *lockedText;     /* gesperrtes Textstueck oder 0 */
+static MemHandle zipDesc;    /* MiniZip-Deskriptor */
+static MemHandle coreMemory; /* Arbeitsspeicher des Kerns */
 
 /* ---- Text lesen ---- */
 
@@ -99,31 +138,40 @@ void UnlockText(void)
     lockedText = 0;
 }
 
-/* an den Anfang des Textes */
+/* an den Anfang eines Teils */
 void GwHostRewind(int part)
 {
-    (void)part; /* hier gibt es nur den Haupttext */
     UnlockText();
+    readPart = part;
     readPos = 0;
+    charCursor.runs = textParts[part].charRuns;
+    paraCursor.runs = textParts[part].paraRuns;
+    graphicCursor.runs = textParts[part].graphicRuns;
     charCursor.index = paraCursor.index = graphicCursor.index = 0;
     LoadRun(&charCursor);
     LoadRun(&paraCursor);
     LoadRun(&graphicCursor);
 }
 
+/* Token eines Teils eindeutig machen (siehe PART_SHIFT) */
+word TagToken(word token)
+{
+    return token > TOKEN_MASK ? CA_NULL_ELEMENT : token | PART_TAG(readPart);
+}
+
 /* Naechstes Textstueck: so weit, wie der HugeArray-Block reicht und
  * kein Format wechselt. Es bleibt bis zum naechsten Aufruf gesperrt. */
 int GwHostNext(GwRun *run)
 {
-    dword count;
+    dword count, textLength = textParts[readPart].length;
     word size;
     UnlockText();
     if (readPos >= textLength) return 0;
     SeekRun(&charCursor);
     SeekRun(&paraCursor);
     SeekRun(&graphicCursor);
-    count = HAL_COUNT(
-        HugeArrayLock(transferFile, textBlock, readPos, (void **)&lockedText, &size));
+    count = HAL_COUNT(HugeArrayLock(transferFile, textParts[readPart].text, readPos,
+                                    (void **)&lockedText, &size));
     if (!count) {
         lockedText = 0;
         return 0;
@@ -134,16 +182,17 @@ int GwHostNext(GwRun *run)
     if (count > graphicCursor.next - readPos) count = graphicCursor.next - readPos;
     run->text = lockedText;
     run->length = (unsigned)count;
-    run->charToken = charCursor.token;
-    run->paraToken = paraCursor.token;
-    run->graphicToken = graphicCursor.token;
+    run->charToken = TagToken(charCursor.token);
+    run->paraToken = TagToken(paraCursor.token);
+    run->graphicToken = TagToken(graphicCursor.token);
     readPos += count;
     return 1;
 }
 
 /* ---- Formate lesen ---- */
 
-/* Element token eines ElementArrays sperren. Danach VMUnlock(*mh).
+/* Element token eines ElementArrays sperren; die Kennung des Teils in
+ * token wird uebergangen. Danach VMUnlock(*mh).
  * 0 = gibt es nicht (dann ist nichts gesperrt). */
 void *LockElement(VMBlockHandle block, word token, MemHandle *memHandle)
 {
@@ -151,6 +200,7 @@ void *LockElement(VMBlockHandle block, word token, MemHandle *memHandle)
     void *element;
     word size;
     if (!block || token == CA_NULL_ELEMENT) return 0;
+    token &= TOKEN_MASK;
     header = VMLock(transferFile, block, memHandle);
     if (token >= ChunkArrayGetCountHandles(*memHandle, header->LMBH_offset))
         element = 0;
@@ -181,7 +231,8 @@ void ReadColorQuad(GwColor *color, const ColorQuad *quad, byte mask)
 void GwHostChar(gwWord token, GwChar *format)
 {
     MemHandle memHandle;
-    VisTextCharAttr *attr = LockElement(charElements, token, &memHandle);
+    VisTextCharAttr *attr =
+        LockElement(textParts[TOKEN_PART(token)].charElements, token, &memHandle);
     const char *pcName;
     word fontID, styles;
     memset(format, 0, sizeof(GwChar));
@@ -225,12 +276,38 @@ void GwHostChar(gwWord token, GwChar *format)
     }
 }
 
+/* Mass verschieben, aber nicht unter 0 */
+word ShiftBy(word value, long distance)
+{
+    long result = (long)value + distance;
+    return result < 0 ? 0 : (word)result;
+}
+
+/* Kopf- und Fusszeile sind in GeoWrite eigene Rahmen, meist breiter als
+ * der Text; in Word und ODT reichen sie so weit wie der Text. Darum
+ * Einzuege und Tabstopps um den Unterschied versetzen. */
+void ShiftPara(GwPara *format, const TextPart *part)
+{
+    int tabNo;
+    format->leftMargin = ShiftBy(format->leftMargin, part->leftShift);
+    format->firstLine = ShiftBy(format->firstLine, part->leftShift);
+    format->rightMargin = ShiftBy(format->rightMargin, part->rightShift);
+    for (tabNo = 0; tabNo < format->tabCount; tabNo++) {
+        format->tabs[tabNo].position =
+            ShiftBy(format->tabs[tabNo].position, part->leftShift);
+        /* jenseits des rechten Rands gelten Tabstopps am Rand */
+        if (contentWidth && format->tabs[tabNo].position > contentWidth)
+            format->tabs[tabNo].position = contentWidth;
+    }
+}
+
 /* Absatzformat token aus VisTextParaAttr uebersetzen; Masse sind auf
  * beiden Seiten 1/8 Punkt */
 void GwHostPara(gwWord token, GwPara *format)
 {
     MemHandle memHandle;
-    VisTextParaAttr *attr = LockElement(paraElements, token, &memHandle);
+    VisTextParaAttr *attr =
+        LockElement(textParts[TOKEN_PART(token)].paraElements, token, &memHandle);
     Tab *tab;
     word flags;
     int tabNo;
@@ -279,13 +356,15 @@ void GwHostPara(gwWord token, GwPara *format)
         format->tabs[tabNo].anchor = (char)tab->T_anchor;
     }
     VMUnlock(memHandle);
+    if (TOKEN_PART(token) != GW_BODY) ShiftPara(format, &textParts[TOKEN_PART(token)]);
 }
 
 /* Grafik token: Bild, Feld (Seitenzahl, Datum) oder fester Text */
 void GwHostGraphic(gwWord token, GwGraphic *graphic)
 {
     MemHandle memHandle;
-    VisTextGraphic *source = LockElement(graphicElements, token, &memHandle);
+    VisTextGraphic *source =
+        LockElement(textParts[TOKEN_PART(token)].graphicElements, token, &memHandle);
     memset(graphic, 0, sizeof(GwGraphic));
     if (!source) return;
     if (source->VTG_type == VTGT_GSTRING) {
@@ -369,7 +448,9 @@ int GwHostImage(gwWord token)
     static unsigned char buf[1024];
     static char path[PATH_BUFFER_SIZE + 14];
     MemHandle memHandle;
-    VisTextGraphic graphic, *element = LockElement(graphicElements, token, &memHandle);
+    VisTextGraphic graphic,
+        *element =
+            LockElement(textParts[TOKEN_PART(token)].graphicElements, token, &memHandle);
     VMBlockHandle bitmap;
     FileHandle tempFile;
     char *pathPtr = path;
@@ -463,18 +544,15 @@ void GwHostFree(void *memory)
 
 /* ---- Einstieg ---- */
 
-/* Seitenformat aus dem Transfer Item; fehlt es, gilt A4 mit 1 Zoll Rand */
-void ReadPageSetup(GwPage *page, VMBlockHandle block)
+/* Seitenformat uebernehmen; fehlt es (0), gilt A4 mit 1 Zoll Rand */
+void ReadPageSetup(GwPage *page, const PageSetupInfo *setup)
 {
-    MemHandle memHandle;
-    PageSetupInfo *setup;
     memset(page, 0, sizeof(GwPage));
     page->width = 595;
     page->height = 842;
     page->leftMargin = page->rightMargin = page->topMargin = page->bottomMargin = 72 * 8;
     page->columns = 1;
-    if (!block) return;
-    setup = VMLock(transferFile, block, &memHandle);
+    if (!setup) return;
     if (setup->PSI_page.XYS_width && setup->PSI_page.XYS_height) {
         page->width = setup->PSI_page.XYS_width;
         page->height = setup->PSI_page.XYS_height;
@@ -487,7 +565,83 @@ void ReadPageSetup(GwPage *page, VMBlockHandle block)
     page->rightMargin = setup->PSI_rightMargin;
     page->topMargin = setup->PSI_topMargin;
     page->bottomMargin = setup->PSI_bottomMargin;
+}
+
+/* Die Bloecke eines Transfer Items merken. Rueckgabe: 1, wenn der Teil
+ * Text enthaelt */
+int ReadTextPart(TextPart *part, VMBlockHandle block)
+{
+    MemHandle memHandle;
+    TextTransferBlockHeader *header;
+    if (!block) return 0;
+    header = VMLock(transferFile, block, &memHandle);
+    part->text = VMCHAIN_GET_VM_BLOCK(header->TTBH_text);
+    part->charRuns = VMCHAIN_GET_VM_BLOCK(header->TTBH_charAttrRuns);
+    part->paraRuns = VMCHAIN_GET_VM_BLOCK(header->TTBH_paraAttrRuns);
+    part->graphicRuns = VMCHAIN_GET_VM_BLOCK(header->TTBH_graphicRuns);
+    part->charElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_charAttrElements);
+    part->paraElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_paraAttrElements);
+    part->graphicElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_graphicElements);
     VMUnlock(memHandle);
+    if (part->text) part->length = HugeArrayGetCount(transferFile, part->text);
+    return part->length != 0;
+}
+
+/* Hoehe eines Textteils in Punkt schaetzen: je Absatz eine Zeile */
+word EstimateTextHeight(int part)
+{
+    static GwChar format;
+    GwRun run;
+    word height = 0, lineHeight = 0;
+    unsigned charNo;
+    GwHostRewind(part);
+    while (GwHostNext(&run)) {
+        GwHostChar(run.charToken, &format);
+        lineHeight = format.halfPoints * 6 / 10;
+        if (!height) height = lineHeight;
+        for (charNo = 0; charNo < run.length; charNo++)
+            if (run.text[charNo] == C_CR) height += lineHeight;
+    }
+    UnlockText();
+    return height;
+}
+
+/* Kopf- und Fusszeile samt ihrer Lage auf der Seite uebernehmen, dazu
+ * das Seitenformat des Abschnitts, aus dem sie stammen */
+void ReadHeaderFooter(GwPage *page, VMBlockHandle block)
+{
+    MemHandle memHandle;
+    HeaderFooterBlock info, *locked;
+    Rectangle *bounds;
+    int part, distance;
+    if (!block) return; /* aelteres GeoWrite, oder es gibt keine */
+    locked = VMLock(transferFile, block, &memHandle);
+    info = *locked;
+    VMUnlock(memHandle);
+    if (info.tree.VMCT_meta.VMC_next != VM_CHAIN_TREE || info.tree.VMCT_count != 2)
+        return; /* etwas anderes */
+    ReadPageSetup(page, &info.pageSetup);
+    page->hasHeader =
+        ReadTextPart(&textParts[GW_HEADER], VMCHAIN_GET_VM_BLOCK(info.header));
+    page->hasFooter =
+        ReadTextPart(&textParts[GW_FOOTER], VMCHAIN_GET_VM_BLOCK(info.footer));
+    /* Abschnitt davor ist ein Deckblatt: ohne Kopf- und Fusszeile */
+    page->titlePage = info.section == 1;
+    for (part = GW_HEADER; part <= GW_FOOTER; part++) {
+        bounds = part == GW_HEADER ? &info.headerBounds : &info.footerBounds;
+        textParts[part].leftShift = bounds->R_left * 8L - page->leftMargin;
+        textParts[part].rightShift =
+            ((long)page->width - bounds->R_right) * 8 - page->rightMargin;
+    }
+    /* Abstand vom Papierrand. Word haengt die Fusszeile unten auf,
+     * GeoWrite oben; darum die Texthoehe abziehen. */
+    distance = info.headerBounds.R_top;
+    if (page->hasHeader && distance > 5 && distance < page->height / 3)
+        page->headerPos = distance * 8;
+    if (page->hasFooter) {
+        distance = page->height - info.footerBounds.R_top - EstimateTextHeight(GW_FOOTER);
+        if (distance > 5 && distance < page->height / 3) page->footerPos = distance * 8;
+    }
 }
 
 /* Zweck: das Transfer Item des ExportFrames in die Zieldatei schreiben.
@@ -495,28 +649,34 @@ void ReadPageSetup(GwPage *page, VMBlockHandle block)
 word _pascal _export ExportProcedure(ExportFrame *frame)
 {
     TextTransferBlockHeader *header;
+    PageSetupInfo *setup;
     MemHandle memHandle;
-    VMBlockHandle setupBlock;
+    VMBlockHandle mainBlock, setupBlock, headerFooterBlock;
     GwPage page;
     int result, entryCount;
 
     if (frame->EF_clipboardFormat != CIF_TEXT) return TE_EXPORT_INVALID_CLIPBOARD_FORMAT;
     transferFile = frame->EF_transferVMFile;
-    header =
-        VMLock(transferFile, VMCHAIN_GET_VM_BLOCK(frame->EF_transferVMChain), &memHandle);
-    textBlock = VMCHAIN_GET_VM_BLOCK(header->TTBH_text);
-    charCursor.runs = VMCHAIN_GET_VM_BLOCK(header->TTBH_charAttrRuns);
-    paraCursor.runs = VMCHAIN_GET_VM_BLOCK(header->TTBH_paraAttrRuns);
-    graphicCursor.runs = VMCHAIN_GET_VM_BLOCK(header->TTBH_graphicRuns);
-    charElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_charAttrElements);
-    paraElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_paraAttrElements);
-    graphicElements = VMCHAIN_GET_VM_BLOCK(header->TTBH_graphicElements);
-    setupBlock = VMCHAIN_GET_VM_BLOCK(header->TTBH_pageSetup);
-    VMUnlock(memHandle);
-    if (!textBlock) return TE_EXPORT_FILE_EMPTY;
-    textLength = HugeArrayGetCount(transferFile, textBlock);
     lockedText = 0;
-    ReadPageSetup(&page, setupBlock);
+    contentWidth = 0;
+    memset(textParts, 0, sizeof(textParts));
+
+    mainBlock = VMCHAIN_GET_VM_BLOCK(frame->EF_transferVMChain);
+    ReadTextPart(&textParts[GW_BODY], mainBlock);
+    if (!textParts[GW_BODY].text) return TE_EXPORT_FILE_EMPTY;
+    header = VMLock(transferFile, mainBlock, &memHandle);
+    setupBlock = VMCHAIN_GET_VM_BLOCK(header->TTBH_pageSetup);
+    headerFooterBlock = VMCHAIN_GET_VM_BLOCK(HEADER_FOOTER(header));
+    VMUnlock(memHandle);
+    if (setupBlock) {
+        setup = VMLock(transferFile, setupBlock, &memHandle);
+        ReadPageSetup(&page, setup);
+        VMUnlock(memHandle);
+    } else
+        ReadPageSetup(&page, 0);
+    ReadHeaderFooter(&page, headerFooterBlock);
+    if (page.width * 8L > (long)page.leftMargin + page.rightMargin)
+        contentWidth = page.width * 8 - page.leftMargin - page.rightMargin;
 
     zipDesc = ZipCreateNewZipDesc(frame->EF_outputFile, FALSE);
     if (!zipDesc) return TE_OUT_OF_MEMORY;
