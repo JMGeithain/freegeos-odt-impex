@@ -8,33 +8,34 @@
  * (Schraffuren) gelten hier als halb gedeckt. */
 gwByte GwMaskPercent(gwByte mask)
 {
-    mask &= 0x7f;               /* oberstes Bit: umgekehrtes Muster */
+    mask &= 0x7f; /* oberstes Bit: umgekehrtes Muster */
     if (mask >= 89) return 0;
     if (mask >= 25) return (gwByte)((89 - mask) * 100 / 64);
     return 50;
 }
 
 /* Farbe mit Weiss mischen: Word und ODT kennen keine Rasterung */
-void GwBlend(GwColor *c, gwByte percent)
+void GwBlend(GwColor *color, gwByte percent)
 {
-    c->r = (gwByte)(255 - (255 - c->r) * (long)percent / 100);
-    c->g = (gwByte)(255 - (255 - c->g) * (long)percent / 100);
-    c->b = (gwByte)(255 - (255 - c->b) * (long)percent / 100);
+    color->red = (gwByte)(255 - (255 - color->red) * (long)percent / 100);
+    color->green = (gwByte)(255 - (255 - color->green) * (long)percent / 100);
+    color->blue = (gwByte)(255 - (255 - color->blue) * (long)percent / 100);
 }
 
 /* PC-Schrift fuer die GEOS-Grundschriften. Die obersten vier Bits der
  * FontID sind der Hersteller (0 = Bitmap-Schrift), die naechsten drei
  * die Familie. 0 = keine Entsprechung, den GEOS-Namen nehmen. */
-const char *GwPcFont(gwWord id)
+const char *GwPcFont(gwWord fontID)
 {
-    gwWord base = id & 0x0fff;
-    if ((id & 0xf000) && base != 0x000 && base != 0x200 &&
-        base != 0x800 && base != 0xa00 && base != 0x222) return 0;
-    switch (base >> 9) {
-    case 0: return "Times New Roman";   /* URW Roman, Roma */
-    case 1: return "Arial";             /* URW Sans, Berkeley, University */
-    case 4: return "Symbol";            /* URW SymbolPS */
-    case 5: return "Courier New";       /* URW Mono, Bison */
+    gwWord baseID = fontID & 0x0fff;
+    if ((fontID & 0xf000) && baseID != 0x000 && baseID != 0x200 && baseID != 0x800 &&
+        baseID != 0xa00 && baseID != 0x222)
+        return 0;
+    switch (baseID >> 9) {
+    case 0: return "Times New Roman"; /* URW Roman, Roma */
+    case 1: return "Arial";           /* URW Sans, Berkeley, University */
+    case 4: return "Symbol";          /* URW SymbolPS */
+    case 5: return "Courier New";     /* URW Mono, Bison */
     }
     return 0;
 }
@@ -42,6 +43,7 @@ const char *GwPcFont(gwWord id)
 /* GEOS-Zeichen 0x80..0xff als Unicode. Reihenfolge nach CInclude/
  * char.h. 0xDB ist dort das Waehrungszeichen, FreeGEOS zeigt an
  * dieser Stelle das Euro-Zeichen; der Import liest es genauso. */
+/* clang-format off */
 #ifdef __GEOS__
 const gwWord __based(__segname("_CODE")) GwUni[128] = {
 #else
@@ -64,3 +66,4 @@ const gwWord GwUni[128] = {
     0x25CF,0x00D2,0x00DA,0x00DB,0x00D9,0x0131,0x02C6,0x02DC,
     0x00AF,0x02D8,0x02D9,0x02DA,0x00B8,0x02DD,0x02DB,0x02C7
 };
+/* clang-format on */

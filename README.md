@@ -172,9 +172,9 @@ Der Kern ist derselbe wie im PC-Programm `gw2doc`; die Teile unter
 `GW_SHAPES` gelten nur dort.
 
 `odt.lib` 35856 Byte, SHA256
-`fc8613c70c45a3707829c8204f5623dbf9ada8151370392a59eea297e0eadc4d`;
-`odtec.lib` 50904 Byte, SHA256
-`4fb13c5a7c3ec6f3230a4a85b963d133db5d7e4da21468c609b05f212874f89f`.
+`e0841c866ce3b5f43b49d6871a44aef36f76cca20ba163305381cc1d84dc444f`;
+`odtec.lib` 50920 Byte, SHA256
+`d04501a98abe34849fb02b1b6353caf0aed4f990251b94420c5b5401ac2ce06d`.
 
 Geprüft in GeoWrite (FreeGEOS CI-latest vom 30.12.2026, DOSBox):
 Import von `t11-lo.docx`, Export als DOCX und ODT, Ansicht in

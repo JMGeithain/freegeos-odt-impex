@@ -7,7 +7,7 @@
  * und out_odt.c. Vorher legt GW_ODT fest, welches Format entsteht.
  * Benutzt wird von aussen nur GwExportDocx bzw. GwExportOdt.
  *
- * Der Text wird zweimal gelesen (Walk):
+ * Der Text wird zweimal gelesen (WalkPart):
  *   1. Durchgang: Formate sammeln. ODT braucht alle benutzten
  *      Formate als Vorlagen, bevor der Text kommt.
  *   2. Durchgang: schreiben.
@@ -15,7 +15,7 @@
  * Eintrag zur Zeit geschrieben werden kann.
  */
 #include "gwexp.h"
-#ifdef GW_SHAPES                /* freie Objekte, nur im PC-Programm */
+#ifdef GW_SHAPES /* freie Objekte, nur im PC-Programm */
 #include <math.h>
 #include "gwshape.h"
 #endif
@@ -24,218 +24,261 @@
  * gemeinsame Datensegment (dgroup) knapp und immer im Speicher. */
 #ifdef __GEOS__
 #define GWCONST static const char __based(__segname("_CODE"))
-#define GWFN                    /* glue findet static-Funktionen nicht */
+#define GWFN    /* glue findet static-Funktionen nicht */
 #else
 #define GWCONST static const char
-#define GWFN static
+#define GWFN    static
 #endif
 
-#define GW_BUF        1024      /* Schreibpuffer */
-#define GW_MAX_COMBO  500       /* verschiedene Absatzvorlagen */
-#define GW_MAX_CHARS  400       /* verschiedene Zeichenvorlagen */
+#define GW_BUF        1024 /* Schreibpuffer */
+#define GW_MAX_COMBO  500  /* verschiedene Absatzvorlagen */
+#define GW_MAX_CHARS  400  /* verschiedene Zeichenvorlagen */
 #define GW_MAX_IMAGES 200
 
 /* Umbruch vor einem Absatz */
-#define BRK_NONE 0
-#define BRK_COL  1              /* Spalte (bei einer Spalte: Seite) */
-#define BRK_PAGE 2              /* Seite (Abschnittswechsel) */
-#define BRK_FIRST 3             /* kein Umbruch: Anfang des Haupttextes */
-#define BRK_TOP  4              /* ebenso, Anfang eines anderen Teils */
+#define BRK_NONE  0
+#define BRK_COL   1 /* Spalte (bei einer Spalte: Seite) */
+#define BRK_PAGE  2 /* Seite (Abschnittswechsel) */
+#define BRK_FIRST 3 /* kein Umbruch: Anfang des Haupttextes */
+#define BRK_TOP   4 /* ebenso, Anfang eines anderen Teils */
 /* Bei allen ausser BRK_NONE beginnt der Absatz ganz oben. Dort laesst
  * GeoWrite seinen Abstand nach oben weg, also auch der Export. */
 
 /* Absatzvorlage: Absatzformat, Zeichenformat am Absatzanfang (gibt
  * leeren Absaetzen ihre Hoehe) und Umbruch davor. */
-typedef struct { gwWord pa, ch; gwByte brk; } GwCombo;
+typedef struct {
+    gwWord paraToken, charToken;
+    gwByte breakBefore;
+} GwParaStyle;
 
 /* Arbeitsspeicher eines Exports, vom Host angefordert */
 typedef struct {
-    char    buf[GW_BUF];
-    unsigned len;
-    int     err;                /* GW_..., bleibt nach dem ersten Fehler */
-    GwPage  page;
-    int     part;
-    int     collect;            /* 1 = erster Durchgang */
-    int     inPara, inRun;
-    gwWord  runCh;              /* Zeichenformat des offenen Laufs */
-    int     lastSpace;          /* ODT: letztes Zeichen war Leerzeichen */
-    unsigned spaces;            /* ODT: gesammelte Leerzeichen */
-    gwWord  chTok;              /* Token zu ch, GW_NONE = keins geladen */
-    GwChar  ch;
-    GwPara  pa;
-    GwGraphic gr;
-    unsigned comboCount, charCount, imageCount;
-    unsigned partImage;         /* erstes Bild des laufenden Teils */
-    GwCombo combo[GW_MAX_COMBO];
-    gwWord  chars[GW_MAX_CHARS];
-    gwWord  images[GW_MAX_IMAGES];
+    char buffer[GW_BUF];
+    unsigned bufferLen;
+    int error; /* GW_..., bleibt nach dem ersten Fehler */
+    GwPage page;
+    int part;
+    int collecting; /* 1 = erster Durchgang */
+    int paraOpen, runOpen;
+    gwWord runCharToken;    /* Zeichenformat des offenen Laufs */
+    int afterSpace;         /* ODT: letztes Zeichen war Leerzeichen */
+    unsigned pendingSpaces; /* ODT: gesammelte Leerzeichen */
+    gwWord loadedCharToken; /* Token zu ch, GW_NONE = keins geladen */
+    GwChar charFormat;
+    GwPara paraFormat;
+    GwGraphic graphic;
+    unsigned paraStyleCount, charStyleCount, imageCount;
+    unsigned firstPartImage; /* erstes Bild des laufenden Teils */
+    GwParaStyle paraStyles[GW_MAX_COMBO];
+    gwWord charStyles[GW_MAX_CHARS];
+    gwWord imageTokens[GW_MAX_IMAGES];
 #ifdef GW_SHAPES
-    unsigned shape[2];          /* naechstes Objekt: Kopfzeile, Text */
-    unsigned shapeId;
+    unsigned nextShape[2]; /* naechstes Objekt: Kopfzeile, Text */
+    unsigned shapeCount;
 #endif
 } GwState;
 
-static GwState *gw;
+static GwState *state;
 
 /* --- Ausgabe --- */
 
-GWFN void Flush(void)
+/* Schreibpuffer an den Host geben */
+GWFN void FlushBuffer(void)
 {
-    if (gw->len && !gw->err && !GwHostWrite(gw->buf, gw->len))
-        gw->err = GW_EWRITE;
-    gw->len = 0;
+    if (state->bufferLen && !state->error &&
+        !GwHostWrite(state->buffer, state->bufferLen))
+        state->error = GW_EWRITE;
+    state->bufferLen = 0;
 }
-GWFN void Putc(char c)
+
+/* ein Byte schreiben */
+GWFN void PutChar(char c)
 {
-    if (gw->len >= GW_BUF) Flush();
-    gw->buf[gw->len++] = c;
+    if (state->bufferLen >= GW_BUF) FlushBuffer();
+    state->buffer[state->bufferLen++] = c;
 }
-GWFN void Puts(const char *s)
+
+/* Text unveraendert schreiben (fertiges XML) */
+GWFN void PutText(const char *text)
 {
-    while (*s) Putc(*s++);
+    while (*text) PutChar(*text++);
 }
 /* ganze Zahl dezimal */
-GWFN void Num(long v)
+GWFN void PutNumber(long value)
 {
-    char t[24];
-    int n = 0;
-    if (v < 0) { Putc('-'); v = -v; }
-    do { t[n++] = (char)('0' + (int)(v % 10)); v /= 10; } while (v);
-    while (n) Putc(t[--n]);
+    char digits[24];
+    int count = 0;
+    if (value < 0) {
+        PutChar('-');
+        value = -value;
+    }
+    do {
+        digits[count++] = (char)('0' + (int)(value % 10));
+        value /= 10;
+    } while (value);
+    while (count) PutChar(digits[--count]);
 }
 /* Byte bzw. Farbe hexadezimal */
-GWFN void Hex2(gwByte b)
+GWFN void PutHexByte(gwByte value)
 {
-    int i;
-    for (i = 4; i >= 0; i -= 4) {
-        int d = (b >> i) & 15;
-        Putc((char)(d < 10 ? '0' + d : 'A' + d - 10));
+    int shift;
+    for (shift = 4; shift >= 0; shift -= 4) {
+        int digit = (value >> shift) & 15;
+        PutChar((char)(digit < 10 ? '0' + digit : 'A' + digit - 10));
     }
 }
-GWFN void PutColor(const GwColor *c)
+
+/* Farbe als RRGGBB */
+GWFN void PutColor(const GwColor *color)
 {
-    Hex2(c->r); Hex2(c->g); Hex2(c->b);
+    PutHexByte(color->red);
+    PutHexByte(color->green);
+    PutHexByte(color->blue);
 }
 /* Attribut name="zahl" */
-GWFN void AttrNum(const char *name, long v)
+GWFN void PutAttrNumber(const char *name, long value)
 {
-    Putc(' '); Puts(name); Puts("=\""); Num(v); Putc('"');
+    PutChar(' ');
+    PutText(name);
+    PutText("=\"");
+    PutNumber(value);
+    PutChar('"');
 }
-GWFN int Open(const char *name, int store)
+
+/* ZIP-Eintrag beginnen; Rueckgabe 0 = nach einem Fehler nichts mehr tun */
+GWFN int OpenEntry(const char *name, int uncompressed)
 {
-    if (gw->err) return 0;
-    if (!GwHostOpen(name, store)) gw->err = GW_EWRITE;
-    return !gw->err;
+    if (state->error) return 0;
+    if (!GwHostOpen(name, uncompressed)) state->error = GW_EWRITE;
+    return !state->error;
 }
-GWFN void Close(void)
+
+/* ZIP-Eintrag abschliessen */
+GWFN void CloseEntry(void)
 {
-    Flush();
-    if (!GwHostClose() && !gw->err) gw->err = GW_EWRITE;
+    FlushBuffer();
+    if (!GwHostClose() && !state->error) state->error = GW_EWRITE;
 }
 
 /* --- Zeichensatz --- */
 
-GWFN void Utf8(gwWord u)
+/* Unicode-Zeichen als UTF-8, ein bis drei Bytes */
+GWFN void PutUtf8(gwWord code)
 {
-    if (u < 0x80) Putc((char)u);
-    else if (u < 0x800) {
-        Putc((char)(0xC0 | (u >> 6)));
-        Putc((char)(0x80 | (u & 0x3F)));
+    if (code < 0x80)
+        PutChar((char)code);
+    else if (code < 0x800) {
+        PutChar((char)(0xC0 | (code >> 6)));
+        PutChar((char)(0x80 | (code & 0x3F)));
     } else {
-        Putc((char)(0xE0 | (u >> 12)));
-        Putc((char)(0x80 | ((u >> 6) & 0x3F)));
-        Putc((char)(0x80 | (u & 0x3F)));
+        PutChar((char)(0xE0 | (code >> 12)));
+        PutChar((char)(0x80 | ((code >> 6) & 0x3F)));
+        PutChar((char)(0x80 | (code & 0x3F)));
     }
 }
 /* Ein GEOS-Zeichen fuer XML. symbol = Zeichen einer Symbolschrift:
  * Word und LibreOffice erwarten sie ab U+F000. */
-GWFN void TextChar(gwByte c, int symbol)
+GWFN void PutGeosChar(gwByte c, int isSymbolFont)
 {
-    if (symbol && c > 0x20) { Utf8((gwWord)(0xF000 | c)); return; }
-    switch (c) {
-    case '&': Puts("&amp;"); return;
-    case '<': Puts("&lt;"); return;
-    case '>': Puts("&gt;"); return;
-    case '"': Puts("&quot;"); return;
-    case 0x1b: Utf8(0x2009); return;    /* C_THINSPACE */
-    case 0x1c: Utf8(0x2002); return;    /* C_ENSPACE */
-    case 0x1d: Utf8(0x2003); return;    /* C_EMSPACE */
-    case 0x1e: Utf8(0x2011); return;    /* C_NONBRKHYPHEN */
-    case 0x1f: Utf8(0x00AD); return;    /* C_OPTHYPHEN */
+    if (isSymbolFont && c > 0x20) {
+        PutUtf8((gwWord)(0xF000 | c));
+        return;
     }
-    if (c < 0x20 || c == 0x7f) return;  /* Steuerzeichen: nicht in XML */
-    Utf8(c < 0x80 ? c : GwUni[c - 0x80]);
+    switch (c) {
+    case '&': PutText("&amp;"); return;
+    case '<': PutText("&lt;"); return;
+    case '>': PutText("&gt;"); return;
+    case '"': PutText("&quot;"); return;
+    case 0x1b: PutUtf8(0x2009); return; /* C_THINSPACE */
+    case 0x1c: PutUtf8(0x2002); return; /* C_ENSPACE */
+    case 0x1d: PutUtf8(0x2003); return; /* C_EMSPACE */
+    case 0x1e: PutUtf8(0x2011); return; /* C_NONBRKHYPHEN */
+    case 0x1f: PutUtf8(0x00AD); return; /* C_OPTHYPHEN */
+    }
+    if (c < 0x20 || c == 0x7f) return; /* Steuerzeichen: nicht in XML */
+    PutUtf8(c < 0x80 ? c : GwUni[c - 0x80]);
 }
 /* Text mit XML-Maskierung (Schriftnamen, feste Texte) */
-GWFN void Esc(const char *s)
+GWFN void PutEscaped(const char *text)
 {
-    while (*s) TextChar((gwByte)*s++, 0);
+    while (*text) PutGeosChar((gwByte)*text++, 0);
 }
 
 /* --- Formate --- */
 
-GWFN void LoadChar(gwWord token)
+/* Zeichenformat token nach state->charFormat holen, wenn es dort noch
+ * nicht steht */
+GWFN void LoadCharFormat(gwWord token)
 {
-    if (gw->chTok == token) return;
-    GwHostChar(token, &gw->ch);
-    gw->chTok = token;
+    if (state->loadedCharToken == token) return;
+    GwHostChar(token, &state->charFormat);
+    state->loadedCharToken = token;
 }
 
 /* Zeichenvorlage suchen, im ersten Durchgang auch anlegen. Ist die
  * Tabelle voll, gilt die erste Vorlage: Der Text bleibt vollstaendig,
  * nur sein Aussehen nicht. */
-GWFN unsigned CharIndex(gwWord token)
+GWFN unsigned FindCharStyle(gwWord token)
 {
-    unsigned i;
-    for (i = 0; i < gw->charCount; i++)
-        if (gw->chars[i] == token) return i;
-    if (gw->collect && i < GW_MAX_CHARS) {
-        gw->chars[i] = token;
-        gw->charCount++;
-        return i;
+    unsigned index;
+    for (index = 0; index < state->charStyleCount; index++)
+        if (state->charStyles[index] == token) return index;
+    if (state->collecting && index < GW_MAX_CHARS) {
+        state->charStyles[index] = token;
+        state->charStyleCount++;
+        return index;
     }
     return 0;
 }
 /* ebenso fuer Absatzvorlagen; voll: gleiche ohne Zeichenformat */
-GWFN unsigned ComboIndex(gwWord pa, gwWord ch, int brk)
+GWFN unsigned FindParaStyle(gwWord paraToken, gwWord charToken, int breakBefore)
 {
-    unsigned i;
-    for (i = 0; i < gw->comboCount; i++)
-        if (gw->combo[i].pa == pa && gw->combo[i].ch == ch &&
-            gw->combo[i].brk == (gwByte)brk) return i;
-    if (gw->collect && i < GW_MAX_COMBO) {
-        gw->combo[i].pa = pa;
-        gw->combo[i].ch = ch;
-        gw->combo[i].brk = (gwByte)brk;
-        gw->comboCount++;
-        return i;
+    unsigned index;
+    for (index = 0; index < state->paraStyleCount; index++)
+        if (state->paraStyles[index].paraToken == paraToken &&
+            state->paraStyles[index].charToken == charToken &&
+            state->paraStyles[index].breakBefore == (gwByte)breakBefore)
+            return index;
+    if (state->collecting && index < GW_MAX_COMBO) {
+        state->paraStyles[index].paraToken = paraToken;
+        state->paraStyles[index].charToken = charToken;
+        state->paraStyles[index].breakBefore = (gwByte)breakBefore;
+        state->paraStyleCount++;
+        return index;
     }
-    for (i = 0; i < gw->comboCount; i++)
-        if (gw->combo[i].pa == pa && gw->combo[i].brk == (gwByte)brk) return i;
+    for (index = 0; index < state->paraStyleCount; index++)
+        if (state->paraStyles[index].paraToken == paraToken &&
+            state->paraStyles[index].breakBefore == (gwByte)breakBefore)
+            return index;
     return 0;
 }
 
-GWFN void Walk(int part);
+GWFN void ConvertDir(int part);
 
 #ifdef GW_SHAPES
 /* Bild eines freien Objekts anmelden; 0 = Tabelle voll */
-GWFN int ShImage(const GwShape *s)
+GWFN int RegisterShapeImage(const GwShape *shape)
 {
-    if (gw->imageCount >= GW_MAX_IMAGES) return 0;
-    gw->images[gw->imageCount++] = s->gr;
+    if (state->imageCount >= GW_MAX_IMAGES) return 0;
+    state->imageTokens[state->imageCount++] = shape->graphicToken;
     return 1;
 }
 /* Text eines Rahmens mitten in einem Absatz durchlaufen und danach
  * weitermachen, als waere nichts gewesen */
-GWFN void Nested(int part)
+GWFN void WalkFrameText(int framePart)
 {
-    int p = gw->part, inP = gw->inPara, inR = gw->inRun;
-    gwWord rc = gw->runCh;
-    void *pos = GwHostPush();
-    Walk(part);
-    GwHostPop(pos);
-    gw->part = p; gw->inPara = inP; gw->inRun = inR; gw->runCh = rc;
-    gw->lastSpace = 1; gw->spaces = 0;
+    int savedPart = state->part, savedParaOpen = state->paraOpen,
+        savedRunOpen = state->runOpen;
+    gwWord savedRunChar = state->runCharToken;
+    void *readPos = GwHostPush();
+    ConvertDir(framePart);
+    GwHostPop(readPos);
+    state->part = savedPart;
+    state->paraOpen = savedParaOpen;
+    state->runOpen = savedRunOpen;
+    state->runCharToken = savedRunChar;
+    state->afterSpace = 1;
+    state->pendingSpaces = 0;
 }
 #endif
 
@@ -251,186 +294,217 @@ GWFN void Nested(int part)
 
 /* --- Durchlauf --- */
 
-GWFN void ParaStart(gwWord pa, gwWord ch, int brk)
+/* Absatz beginnen und seine Vorlage anlegen oder heraussuchen */
+GWFN void ParaStart(gwWord paraToken, gwWord charToken, int breakBefore)
 {
-    unsigned i = ComboIndex(pa, ch, brk);
-    gw->inPara = 1;
-    if (!gw->collect) BeParaStart(i, pa, ch, brk);
+    unsigned styleIndex = FindParaStyle(paraToken, charToken, breakBefore);
+    state->paraOpen = 1;
+    if (!state->collecting) BeParaStart(styleIndex, paraToken, charToken, breakBefore);
 }
 #ifdef GW_SHAPES
 /* Freie Objekte ausgeben, deren Anker bei oder vor Textstelle pos
  * liegt. Gruppen bleiben zusammen. */
-GWFN void Shapes(int part, unsigned long pos)
+GWFN void PutShapesUpTo(int part, unsigned long textPos)
 {
-    unsigned *next = &gw->shape[part == GW_BODY];
-    const GwShape *s, *t;
+    unsigned *next = &state->nextShape[part == GW_BODY];
+    const GwShape *shape, *member;
     if (part != GW_BODY && part != GW_HEADER) return;
-    while ((s = GwHostShape(part, *next)) != 0 && !gw->err) {
-        unsigned n = *next + 1;
-        if (s->anchor > pos) return;
-        while (s->group && (t = GwHostShape(part, n)) != 0 && t->group == s->group) n++;
-        if (!gw->collect) BeShapes(part, *next, n);
-        else for (; *next < n; ++*next) {
-            t = GwHostShape(part, *next);
-            if (t->kind == GWS_TEXT) Nested(t->text);
-        }
-        *next = n;
+    while ((shape = GwHostShape(part, *next)) != 0 && !state->error) {
+        unsigned groupEnd = *next + 1;
+        if (shape->anchor > textPos) return;
+        while (shape->group && (member = GwHostShape(part, groupEnd)) != 0 &&
+               member->group == shape->group)
+            groupEnd++;
+        if (!state->collecting)
+            BeShapes(part, *next, groupEnd);
+        else
+            for (; *next < groupEnd; ++*next) {
+                member = GwHostShape(part, *next);
+                if (member->kind == GWS_TEXT) WalkFrameText(member->textPart);
+            }
+        *next = groupEnd;
     }
 }
-#define SHAPES(part, pos) Shapes(part, pos)
+#define SHAPES(part, pos) PutShapesUpTo(part, pos)
 #else
 #define SHAPES(part, pos)
 #endif
+/* offenen Textlauf beenden, wenn es einen gibt */
 GWFN void RunEnd(void)
 {
-    if (gw->inRun && !gw->collect) BeRunEnd();
-    gw->inRun = 0;
+    if (state->runOpen && !state->collecting) BeRunEnd();
+    state->runOpen = 0;
 }
-GWFN void RunStart(gwWord ch)
+
+/* Textlauf im Format charToken beginnen. Ist schon einer in diesem
+ * Format offen, geht er einfach weiter. */
+GWFN void RunStart(gwWord charToken)
 {
-    unsigned i;
-    if (gw->inRun && gw->runCh == ch) return;
+    unsigned styleIndex;
+    if (state->runOpen && state->runCharToken == charToken) return;
     RunEnd();
-    i = CharIndex(ch);
-    gw->inRun = 1;
-    gw->runCh = ch;
-    if (!gw->collect) { LoadChar(ch); BeRunStart(i); }
+    styleIndex = FindCharStyle(charToken);
+    state->runOpen = 1;
+    state->runCharToken = charToken;
+    if (!state->collecting) {
+        LoadCharFormat(charToken);
+        BeRunStart(styleIndex);
+    }
 }
+
+/* Textlauf und Absatz beenden */
 GWFN void ParaEnd(void)
 {
     RunEnd();
-    if (gw->inPara && !gw->collect) BeParaEnd();
-    gw->inPara = 0;
+    if (state->paraOpen && !state->collecting) BeParaEnd();
+    state->paraOpen = 0;
 }
 
 /* Bild oder Feld. Ein Bild bekommt seine Nummer erst im zweiten
  * Durchgang; sie bestimmt spaeter den Dateinamen im ZIP. */
-GWFN void Graphic(gwWord token, gwWord ch)
+GWFN void PutGraphic(gwWord token, gwWord charToken)
 {
     if (token == GW_NONE) return;
-    GwHostGraphic(token, &gw->gr);
-    if (gw->gr.kind == GWG_NOTHING) return;
-    if (gw->gr.kind == GWG_IMAGE) {
-        if (gw->imageCount >= GW_MAX_IMAGES && !gw->collect) return;
-        RunStart(ch);
-        if (gw->collect) return;
-        gw->images[gw->imageCount++] = token;
-        if (!gw->gr.w) gw->gr.w = 1;
-        if (!gw->gr.h) gw->gr.h = 1;
-        BeImage(gw->imageCount);
+    GwHostGraphic(token, &state->graphic);
+    if (state->graphic.kind == GWG_NOTHING) return;
+    if (state->graphic.kind == GWG_IMAGE) {
+        if (state->imageCount >= GW_MAX_IMAGES && !state->collecting) return;
+        RunStart(charToken);
+        if (state->collecting) return;
+        state->imageTokens[state->imageCount++] = token;
+        if (!state->graphic.width) state->graphic.width = 1;
+        if (!state->graphic.height) state->graphic.height = 1;
+        BeImage(state->imageCount);
         return;
     }
-    RunStart(ch);
-    if (gw->collect) return;
-    if (gw->gr.kind == GWG_TEXT) {
-        const char *s = gw->gr.text;
-        while (*s) BeChar((gwByte)*s++);
-    } else BeField(ch);
+    RunStart(charToken);
+    if (state->collecting) return;
+    if (state->graphic.kind == GWG_TEXT) {
+        const char *text = state->graphic.text;
+        while (*text) BeChar((gwByte)*text++);
+    } else
+        BeField(charToken);
 }
 
 /* Einen Teil des Dokuments durchlaufen.
  * Umbruchzeichen beenden in GEOS die Zeile. Hier beenden sie den
  * Absatz und werden zum Umbruch vor dem naechsten. Folgt ein Umbruch
  * gleich auf einen Absatzwechsel, entsteht dadurch kein leerer Absatz. */
-GWFN void Walk(int part)
+GWFN void ConvertDir(int part)
 {
-    GwRun r;
-    int brk = part == GW_BODY ? BRK_FIRST : BRK_TOP, any = 0;
-    gwWord pa = GW_NONE, ch = GW_NONE;
-    gw->part = part;
-    gw->inPara = gw->inRun = 0;
+    GwRun run;
+    int breakBefore = part == GW_BODY ? BRK_FIRST : BRK_TOP, anyPara = 0;
+    gwWord paraToken = GW_NONE, charToken = GW_NONE;
+    state->part = part;
+    state->paraOpen = state->runOpen = 0;
 #ifdef GW_SHAPES
-    if (part == GW_BODY || part == GW_HEADER) gw->shape[part == GW_BODY] = 0;
+    if (part == GW_BODY || part == GW_HEADER) state->nextShape[part == GW_BODY] = 0;
 #endif
     GwHostRewind(part);
-    while (!gw->err && GwHostNext(&r)) {
-        const char *p = r.text;
-        unsigned n = r.len;
-        pa = r.pa;
-        ch = r.ch;
-        for (; n; n--, p++) {
-            gwByte c = (gwByte)*p;
-            if (c == 0 || c == 0x19) continue;     /* Ende, Nullbreite */
-            if (c == 0x0b || c == 0x0c) {          /* Abschnitt, Spalte */
+    while (!state->error && GwHostNext(&run)) {
+        const char *pos = run.text;
+        unsigned remaining = run.length;
+        paraToken = run.paraToken;
+        charToken = run.charToken;
+        for (; remaining; remaining--, pos++) {
+            gwByte c = (gwByte)*pos;
+            if (c == 0 || c == 0x19) continue; /* Ende, Nullbreite */
+            if (c == 0x0b || c == 0x0c) {      /* Abschnitt, Spalte */
                 /* zwei Umbrueche hintereinander oder einer ganz vorn:
                  * dazwischen liegt eine Seite mit leerem Absatz */
-                if (!gw->inPara && (brk || !any)) {
-                    ParaStart(pa, ch, brk);
-                    SHAPES(part, GwHostPos() + (unsigned long)(p - r.text));
+                if (!state->paraOpen && (breakBefore || !anyPara)) {
+                    ParaStart(paraToken, charToken, breakBefore);
+                    SHAPES(part, GwHostPos() + (unsigned long)(pos - run.text));
                 }
                 ParaEnd();
-                brk = c == 0x0b ? BRK_PAGE : BRK_COL;
-                any = 1;
+                breakBefore = c == 0x0b ? BRK_PAGE : BRK_COL;
+                anyPara = 1;
                 continue;
             }
-            if (!gw->inPara) {
-                ParaStart(pa, ch, brk); brk = BRK_NONE; any = 1;
-                SHAPES(part, GwHostPos() + (unsigned long)(p - r.text));
+            if (!state->paraOpen) {
+                ParaStart(paraToken, charToken, breakBefore);
+                breakBefore = BRK_NONE;
+                anyPara = 1;
+                SHAPES(part, GwHostPos() + (unsigned long)(pos - run.text));
             }
-            if (c == '\r') { ParaEnd(); continue; }
-            if (c == 0x1a) { Graphic(r.gr, ch); continue; }
-            RunStart(ch);
-            if (gw->collect) continue;
-            if (c == '\t') BeTab();
-            else if (c == '\n') BeLineBreak();
-            else BeChar(c);
+            if (c == '\r') {
+                ParaEnd();
+                continue;
+            }
+            if (c == 0x1a) {
+                PutGraphic(run.graphicToken, charToken);
+                continue;
+            }
+            RunStart(charToken);
+            if (state->collecting) continue;
+            if (c == '\t')
+                BeTab();
+            else if (c == '\n')
+                BeLineBreak();
+            else
+                BeChar(c);
         }
     }
     /* Word und ODT verlangen mindestens einen Absatz je Teil; ein
      * Umbruch am Textende braucht ebenfalls einen. */
-    if (!gw->inPara && (brk || !any)) {
-        ParaStart(pa, ch, brk);
+    if (!state->paraOpen && (breakBefore || !anyPara)) {
+        ParaStart(paraToken, charToken, breakBefore);
         SHAPES(part, 0xffffffffUL);
     }
 #ifdef GW_SHAPES
-    if (!gw->inPara && (part == GW_BODY || part == GW_HEADER) &&
-        GwHostShape(part, gw->shape[part == GW_BODY])) {
-        ParaStart(pa, ch, BRK_NONE);
+    if (!state->paraOpen && (part == GW_BODY || part == GW_HEADER) &&
+        GwHostShape(part, state->nextShape[part == GW_BODY])) {
+        ParaStart(paraToken, charToken, BRK_NONE);
         SHAPES(part, 0xffffffffUL);
     }
 #endif
     ParaEnd();
 }
 
-GWFN int Export(const GwPage *page)
+/* Das ganze Dokument schreiben: erst Formate sammeln, dann alle Teile,
+ * zum Schluss die Bilder. Rueckgabe GW_OK oder Fehler. */
+GWFN int ExportDocument(const GwPage *page)
 {
-    int rc;
-    unsigned i;
-    gw = (GwState *)GwHostAlloc(sizeof(GwState));
-    if (!gw) return GW_EMEM;
-    gw->page = *page;
-    if (!gw->page.cols) gw->page.cols = 1;
-    gw->chTok = GW_NONE;
-    gw->collect = 1;
-    if (page->hasHeader) Walk(GW_HEADER);
-    if (page->hasFooter) Walk(GW_FOOTER);
-    Walk(GW_BODY);
-    gw->collect = 0;
+    int result;
+    unsigned imageNo;
+    state = (GwState *)GwHostAlloc(sizeof(GwState));
+    if (!state) return GW_EMEM;
+    state->page = *page;
+    if (!state->page.columns) state->page.columns = 1;
+    state->loadedCharToken = GW_NONE;
+    state->collecting = 1;
+    if (page->hasHeader) ConvertDir(GW_HEADER);
+    if (page->hasFooter) ConvertDir(GW_FOOTER);
+    ConvertDir(GW_BODY);
+    state->collecting = 0;
     BeDocument();
     /* Bilder: fehlt eins, kommt ein leerer Punkt an seine Stelle,
      * damit der Verweis im Text gueltig bleibt. */
-    for (i = 0; i < gw->imageCount && !gw->err; i++) {
+    for (imageNo = 0; imageNo < state->imageCount && !state->error; imageNo++) {
         char name[32];
-        BeImageName(name, i + 1);
-        if (!Open(name, 1)) break;
-        if (!GwHostImage(gw->images[i])) {
-            GWCONST dot[] =
+        BeImageName(name, imageNo + 1);
+        if (!OpenEntry(name, 1)) break;
+        if (!GwHostImage(state->imageTokens[imageNo])) {
+            GWCONST emptyPng[] =
                 "\211PNG\r\n\032\n\0\0\0\rIHDR\0\0\0\001\0\0\0\001\010\004\0\0\0"
                 "\265\034\014\002\0\0\0\013IDATx\332cd\370\017\0\001\005\001\001"
                 "\047\030\343f\0\0\0\0IEND\256B`\202";
-            unsigned k;
-            for (k = 0; k < sizeof(dot) - 1; k++) Putc(dot[k]);
+            unsigned byteNo;
+            for (byteNo = 0; byteNo < sizeof(emptyPng) - 1; byteNo++)
+                PutChar(emptyPng[byteNo]);
         }
-        Close();
+        CloseEntry();
     }
-    rc = gw->err;
-    GwHostFree(gw);
-    gw = 0;
-    return rc;
+    result = state->error;
+    GwHostFree(state);
+    state = 0;
+    return result;
 }
 
 #ifdef GW_ODT
-int GwExportOdt(const GwPage *page) { return Export(page); }
+/* Einstieg fuer ODT */
+int GwExportOdt(const GwPage *page) { return ExportDocument(page); }
 #else
-int GwExportDocx(const GwPage *page) { return Export(page); }
+/* Einstieg fuer DOCX */
+int GwExportDocx(const GwPage *page) { return ExportDocument(page); }
 #endif
