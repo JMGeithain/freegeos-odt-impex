@@ -13,13 +13,11 @@ name odt.lib
 longname "ODT Translator"
 # Token: vier Zeichen plus Zahl identifizieren die Geode
 # eindeutig im System. TLTX ist die Token-Familie der
-# Text-Translatoren (wie RTF/DOCX). Die ID 16482 ist vor einem
-# Upstream-Einreichen endgueltig zu klaeren (siehe TODO unten
-# und BUILD.md); lokal darf sie nur nicht mit einer anderen
-# installierten Library kollidieren.
+# Text-Translatoren (wie RTF/DOCX).
 tokenchars "TLTX"
-# TODO vor Upstream: freie Token-ID pruefen (RTF=16431, DOCX=16481)
-tokenid 16482
+# Token-ID = Hersteller-ID von JMGeithain. DOCX- und ODT-Translator
+# teilen sich das Token, wie auch RTF und WinWord8 (TLTX/16431).
+tokenid 16506
 
 # Es ist eine Library (keine Anwendung), "single" heisst: eine
 # einzige Instanz fuer alle Aufrufer. Zustand in globalen

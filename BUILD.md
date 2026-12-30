@@ -44,9 +44,8 @@ Bei Parallelbetrieb pmake mit
 `odt.gp` bindet zusätzlich `extgraph`, `color`, `pnglib`,
 `ijgjpeg` und eine `ASM_FIXED`-Resource ein.
 
-Token-ID 16482 (`TLTX`): in den `.gp`-Dateien unter
-`Library`/`Appl` nicht belegt (RTF=16431, MiniZip=16480,
-DOCX=16481); vor Upstream endgültig klären.
+Token `TLTX`/16506: die Hersteller-ID, gemeinsam mit dem
+DOCX-Translator (bis 30.12.2026: 16482).
 
 ## Zielumgebung und Test
 

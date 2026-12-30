@@ -58,7 +58,7 @@ Originals wird nicht übernommen.
 
 | Datei | Inhalt |
 |---|---|
-| `odt.gp`, `odt.rev` | Geode-Definition, Token `TLTX`, ID 16482 |
+| `odt.gp`, `odt.rev` | Geode-Definition, Token `TLTX`, ID 16506 (Hersteller-ID) |
 | `manager.asm` | InfoResource „OpenDocument Text (ODT)“, `*.odt`, plus JPEG-`set_error_handler` (Fixed Resource) |
 | `imptproc.goc` | Erkennung + Import (MiniZip, Textobjekt) |
 | `exptproc.goc` | Export, siehe „Stand 30.12.2026“ |
@@ -178,9 +178,9 @@ Der Kern ist derselbe wie im PC-Programm `gw2doc`; die Teile unter
 `GW_SHAPES` gelten nur dort.
 
 `odt.lib` 37092 Byte, SHA256
-`441169884e458bf502423975f292e104a9977e94a7af5568e27dee3319e96114`;
+`6ad564dcf7b8453909a6cb20106a0edd40a9b75b744160a8e15e83f3071c26b2`;
 `odtec.lib` 52860 Byte, SHA256
-`f235fa19016b2d7e62bfed508ca925cdd62f6c2e69771d707bff804b8f0c41f1`.
+`66d37a82fbd7e70d66939e09b1c503a362672381810b924420ef6cd784196068`.
 
 Geprüft in GeoWrite (FreeGEOS CI-latest vom 30.12.2026, DOSBox):
 Import von `t11-lo.docx`, Export als DOCX und ODT, Ansicht in
