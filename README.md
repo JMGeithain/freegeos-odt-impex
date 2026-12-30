@@ -42,7 +42,7 @@ Streaming-Scanner auswerten, kein XML-Parser nötig.
   Farben rechnet der Treiber selbst um. Fast weißer Text wird
   schwarz, weil sein dunkler Hintergrund nicht mitkommt.
 - UTF-8 → GEOS-Zeichensatz, Umlaute/ß korrekt.
-- Nur Import; Export meldet sauber „nicht unterstützt“.
+- Export: siehe „Stand 30.12.2026“
 - Fehlerfälle (kein ZIP, kein ODT, defekt) geben eine Meldung
   statt abzustürzen.
 
@@ -61,7 +61,7 @@ Originals wird nicht übernommen.
 | `odt.gp`, `odt.rev` | Geode-Definition, Token `TLTX`, ID 16482 |
 | `manager.asm` | InfoResource „OpenDocument Text (ODT)“, `*.odt`, plus JPEG-`set_error_handler` (Fixed Resource) |
 | `imptproc.goc` | Erkennung + Import (MiniZip, Textobjekt) |
-| `exptproc.goc` | Export-Stub (nicht unterstützt) |
+| `exptproc.goc` | Export, siehe „Stand 30.12.2026“ |
 | `odtscan.c/.h` | Portabler Streaming-Scanner (host-testbar) |
 | `odt.lib`, `odtec.lib` | Gebaute Library (normal / EC) |
 | `tests/` | Host-Tests mit echten .odt-Dateien |
@@ -143,3 +143,42 @@ MiniZip/zlib (`Library/Breadbox/MiniZip`, `Library/Breadbox/zlib`).
 Alle Quelldateien sind ausführlich auf Deutsch kommentiert: Jede
 größere Datei beginnt mit einer Leseanleitung, und die einzelnen
 Programmierschritte sind verständlich erklärt.
+
+## Stand 30.12.2026: Export
+
+GeoWrite: Datei > Anderes > Dokument exportieren, Format „OpenDocument Text (ODT)“.
+
+Übernommen werden Text, Schrift (URW/Nimbus Roman, Sans, Mono und
+Symbol unter dem PC-Namen, z. B. Times New Roman), Größe, Schnitte,
+Farbe, Laufweite, Zeichenbreite, Ausrichtung, Einzüge, Abstände, Zeilenhöhe,
+Tabstopps, Rahmen, Hintergrund, Spalten- und Seitenumbrüche,
+Seitenformat, Felder (Seitenzahl, Datum) und Bilder im Text als PNG.
+
+Nicht übernommen werden Kopf- und Fußzeilen sowie frei platzierte
+Grafik und Textrahmen: GeoWrite übergibt sie beim Export nicht.
+Das PC-Programm [gw2doc](https://github.com/JMGeithain/gw2doc) liest das
+Dokument selbst und übernimmt sie.
+Außerdem fehlen Namen der Formatvorlagen, Hyperlinks und abweichende
+Seitenformate späterer Abschnitte.
+
+| Datei | Zweck |
+|---|---|
+| `exptproc.goc` | Impex-Anbindung: liest das Transfer Item, schreibt ZIP und PNG |
+| `gwexp.c/.h` | portabler Kern: läuft durch den Text |
+| `gwodt.c` | schreibt ODT |
+| `gwutil.c` | Schriftnamen, Farbraster, Zeichensatz |
+
+Der Kern ist derselbe wie im PC-Programm `gw2doc`; die Teile unter
+`GW_SHAPES` gelten nur dort.
+
+`odt.lib` 35856 Byte, SHA256
+`fc8613c70c45a3707829c8204f5623dbf9ada8151370392a59eea297e0eadc4d`;
+`odtec.lib` 50904 Byte, SHA256
+`4fb13c5a7c3ec6f3230a4a85b963d133db5d7e4da21468c609b05f212874f89f`.
+
+Geprüft in GeoWrite (FreeGEOS CI-latest vom 30.12.2026, DOSBox):
+Import von `t11-lo.docx`, Export als DOCX und ODT, Ansicht in
+LibreOffice; Vorlage „Report – Formal“ exportiert und mit `gw2doc`
+verglichen (DOCX: Text und Formate gleich); DOCX wieder eingelesen. Die
+EC-Fassung ist gebaut, aber nicht getestet. In Microsoft Word selbst
+wurde nicht geprüft.

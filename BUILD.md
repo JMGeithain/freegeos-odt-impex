@@ -109,3 +109,15 @@ starten, GeoWrite > Import. Screenshots in `shots/`
 - Tabellen: Tabstopps im Absatzformat (`VisTextMaxParaAttr`,
   `VTPA_numberOfTabs` + `VTMPA_tabs[]`, Positionen in
   Punkten × 8).
+
+## Nachtrag 30.12.2026: Export
+
+- Zusätzlich in den Baum kopieren: `gwexp.c`, `gwexp.h`, `gwutil.c`,
+  `gwodt.c`. `exptproc.goc` bindet sie ein. `mkmf` nimmt alle `*.c` ins
+  Makefile auf; dort nur `*.goc` und `manager.asm` stehen lassen,
+  sonst meldet glue doppelte Symbole.
+- glue findet `static`-Funktionen nicht, darum das Makro `GWFN`.
+- Lange feste Texte liegen über `GWCONST` im Code-Segment, damit
+  dgroup klein bleibt.
+- Die 32-Bit-Werkzeuge von OpenWatcom laufen auf einem normalen
+  x86-64-Linux direkt, ohne `qemu-i386`.
