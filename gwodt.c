@@ -6,6 +6,7 @@
  *   mimetype               muss als erstes und ungepackt darin stehen
  *   styles.xml             Seitenformat, Kopf- und Fusszeile
  *   content.xml            der Text
+ *   meta.xml               Dateieigenschaften: erstellt, geaendert
  *   Pictures/imageN.png    die Bilder
  *   META-INF/manifest.xml  Verzeichnis aller Teile
  * ODT kennt keine Formate direkt am Text, nur Vorlagen. Darum stehen
@@ -423,6 +424,9 @@ GWFN void BeField(gwWord charToken)
     if (isDate) {
         PutText(" style:data-style-name=\"D");
         PutNumber(state->graphic.format <= 20 ? state->graphic.format : 4);
+        PutText(state->graphic.format >= 15 ? "\" text:time-value=\""
+                                            : "\" text:date-value=\"");
+        PutStamp(&state->graphic.stamp);
         PutChar('"');
     } else {
         if (state->graphic.field == GWF_PAGE) PutText(" text:select-page=\"current\"");
@@ -431,7 +435,10 @@ GWFN void BeField(gwWord charToken)
         PutChar('"');
     }
     PutChar('>');
-    if (!isDate) PutChar('1');
+    if (isDate)
+        PutEscaped(state->graphic.text);
+    else
+        PutChar('1');
     PutText("</");
     PutText(tag);
     PutChar('>');
@@ -589,6 +596,24 @@ GWFN void BeDocument(void)
     ConvertDir(GW_BODY);
     PutText("</office:text></office:body></office:document-content>");
     CloseEntry();
+    if (!OpenEntry("meta.xml", 0)) return;
+    PutText(xmlHead);
+    PutText("<office:document-meta xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:"
+            "office:1.0\" xmlns:meta=\"urn:oasis:names:tc:opendocument:xmlns:meta:1.0\""
+            " xmlns:dc=\"http://purl.org/dc/elements/1.1/\" office:version=\"1.2\">"
+            "<office:meta>");
+    if (state->page.created.date) {
+        PutText("<meta:creation-date>");
+        PutStamp(&state->page.created);
+        PutText("</meta:creation-date>");
+    }
+    if (state->page.modified.date) {
+        PutText("<dc:date>");
+        PutStamp(&state->page.modified);
+        PutText("</dc:date>");
+    }
+    PutText("</office:meta></office:document-meta>");
+    CloseEntry();
     if (!OpenEntry("META-INF/manifest.xml", 0)) return;
     PutText(xmlHead);
     PutText("<manifest:manifest xmlns:manifest="
@@ -597,6 +622,7 @@ GWFN void BeDocument(void)
     PutManifestEntry("/", mimeType);
     PutManifestEntry("styles.xml", "text/xml");
     PutManifestEntry("content.xml", "text/xml");
+    PutManifestEntry("meta.xml", "text/xml");
     for (imageNo = 0; imageNo < state->imageCount; imageNo++) {
         char imageName[32];
         BeImageName(imageName, imageNo + 1);

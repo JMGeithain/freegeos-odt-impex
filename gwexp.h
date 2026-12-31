@@ -97,6 +97,12 @@ typedef struct {
     GwTab tabs[GW_MAX_TABS];
 } GwPara;
 
+/* Zeitpunkt wie FileDateAndTime: Jahr ab 1980 (7 Bit), Monat (4), Tag (5);
+ * Stunde (5), Minute (6), halbe Sekunden (5). date = 0: unbekannt */
+typedef struct {
+    gwWord date, time;
+} GwStamp;
+
 /* Grafik im Text: Bild oder Feld */
 #define GWG_NOTHING 0 /* wird ausgelassen */
 #define GWG_IMAGE   1
@@ -114,7 +120,9 @@ typedef struct {
     gwByte field;         /* GWF_... */
     gwWord format;        /* VisTextNumberType oder DateTimeFormat */
     gwWord width, height; /* Bildgroesse in Punkt */
-    char text[24];
+    GwStamp stamp;        /* Datum und Uhrzeit bei Datumsfeldern */
+    char text[64];        /* fester Text; bei Datumsfeldern das Datum, wie
+                           * GeoWrite es zeigt (GEOS-Zeichensatz) */
 } GwGraphic;
 
 /* Seite; w/h in Punkt, alles andere in 1/8 Punkt */
@@ -129,6 +137,7 @@ typedef struct {
     gwWord headerPos, footerPos; /* Abstand der Kopfzeile von oben und der
                                  * Fusszeile von unten, 0 = unbekannt */
     gwByte titlePage;            /* erste Seite ohne Kopf- und Fusszeile */
+    GwStamp created, modified;   /* fuer die Dateieigenschaften */
 } GwPage;
 
 /* Ein Stueck Text mit einheitlichem Format */

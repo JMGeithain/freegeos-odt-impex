@@ -135,6 +135,27 @@ GWFN void PutColor(const GwColor *color)
     PutHexByte(color->green);
     PutHexByte(color->blue);
 }
+/* Zahl mit zwei Ziffern */
+GWFN void PutTwoDigits(unsigned number)
+{
+    PutChar((char)('0' + number / 10 % 10));
+    PutChar((char)('0' + number % 10));
+}
+/* Zeitpunkt nach ISO 8601: 2026-12-31T00:54:00 */
+GWFN void PutStamp(const GwStamp *stamp)
+{
+    PutNumber(1980 + (stamp->date >> 9));
+    PutChar('-');
+    PutTwoDigits(stamp->date >> 5 & 15);
+    PutChar('-');
+    PutTwoDigits(stamp->date & 31);
+    PutChar('T');
+    PutTwoDigits(stamp->time >> 11);
+    PutChar(':');
+    PutTwoDigits(stamp->time >> 5 & 63);
+    PutChar(':');
+    PutTwoDigits((stamp->time & 31) * 2);
+}
 /* Attribut name="zahl" */
 GWFN void PutAttrNumber(const char *name, long value)
 {
@@ -382,8 +403,13 @@ GWFN void PutGraphic(gwWord token, gwWord charToken)
     if (state->graphic.kind == GWG_TEXT) {
         const char *text = state->graphic.text;
         while (*text) BeChar((gwByte)*text++);
-    } else
-        BeField(charToken);
+        return;
+    }
+    /* Word und LibreOffice lesen diese Daten aus den Dateieigenschaften,
+     * sobald sie das Feld auffrischen */
+    if (state->graphic.field == GWF_CREATED) state->page.created = state->graphic.stamp;
+    if (state->graphic.field == GWF_MODIFIED) state->page.modified = state->graphic.stamp;
+    BeField(charToken);
 }
 
 /* Einen Teil des Dokuments durchlaufen.

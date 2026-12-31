@@ -94,6 +94,7 @@ static dword readPos;             /* Leseposition darin */
 static RunCursor charCursor, paraCursor, graphicCursor; /* wo welches Format gilt */
 static word contentWidth;    /* Seite ohne Raender, 1/8 Punkt */
 static char *lockedText;     /* gesperrtes Textstueck oder 0 */
+static GwStamp exportStamp;       /* Zeitpunkt des Exports */
 static MemHandle zipDesc;    /* MiniZip-Deskriptor */
 static MemHandle coreMemory; /* Arbeitsspeicher des Kerns */
 
@@ -359,6 +360,16 @@ void GwHostPara(gwWord token, GwPara *format)
     if (TOKEN_PART(token) != GW_BODY) ShiftPara(format, &textParts[TOKEN_PART(token)]);
 }
 
+/* Zeitpunkt als Text, in Form und Sprache wie in GeoWrite */
+void FormatStamp(char *text, word format, const GwStamp *stamp)
+{
+    static char buffer[DATE_TIME_BUFFER_SIZE];
+    FileDateAndTime dateAndTime = ((dword)stamp->time << 16) | stamp->date;
+    LocalFormatFileDateTime(buffer, format, &dateAndTime);
+    strncpy(text, buffer, 63);
+    text[63] = 0;
+}
+
 /* Grafik token: Bild, Feld (Seitenzahl, Datum) oder fester Text */
 void GwHostGraphic(gwWord token, GwGraphic *graphic)
 {
@@ -378,8 +389,8 @@ void GwHostGraphic(gwWord token, GwGraphic *graphic)
     } else if (source->VTG_type == VTGT_VARIABLE &&
                source->VTG_data.VTGD_variable.VTGV_manufacturerID ==
                    MANUFACTURER_ID_GEOWORKS) {
-        /* Private Daten: Formatnummer, bei festem Datum dahinter
-         * FileDate (Jahr ab 1980, Monat, Tag gepackt) und FileTime */
+        /* Private Daten: Formatnummer, bei Datumsfeldern dahinter FileDate
+         * (Jahr ab 1980, Monat, Tag gepackt) und FileTime */
         word *privateData = (word *)source->VTG_data.VTGD_variable.VTGV_privateData;
         word type = source->VTG_data.VTGD_variable.VTGV_type;
         graphic->kind = GWG_FIELD;
@@ -395,14 +406,17 @@ void GwHostGraphic(gwWord token, GwGraphic *graphic)
         case VTVT_CURRENT_DATE_TIME: graphic->field = GWF_NOW; break;
         case VTVT_STORED_DATE_TIME:
             graphic->kind = GWG_TEXT;
-            if (privateData[0] >= DTF_HMS)
-                sprintf(graphic->text, "%02u:%02u", privateData[2] >> 11,
-                        (privateData[2] >> 5) & 63);
-            else
-                sprintf(graphic->text, "%02u.%02u.%u", privateData[1] & 31,
-                        (privateData[1] >> 5) & 15, 1980 + (privateData[1] >> 9));
             break;
         default: graphic->kind = GWG_NOTHING;
+        }
+        if (type >= VTVT_CREATION_DATE_TIME && type <= VTVT_STORED_DATE_TIME) {
+            /* Beim Erstellungs- und Aenderungsdatum traegt nur ein neueres
+             * GeoWrite das Datum hier ein; sonst gilt der heutige Tag. */
+            graphic->stamp.date = privateData[1];
+            graphic->stamp.time = privateData[2];
+            if (!graphic->stamp.date || type == VTVT_CURRENT_DATE_TIME)
+                graphic->stamp = exportStamp;
+            FormatStamp(graphic->text, graphic->format, &graphic->stamp);
         }
     }
     VMUnlock(memHandle);
@@ -498,16 +512,9 @@ int GwHostImage(gwWord token)
 int GwHostOpen(const char *name, int uncompressed)
 {
     zip_fileinfo info;
-    TimerDateAndTime now;
     memset(&info, 0, sizeof(info));
-    /* FileDateAndTime: Datum im unteren, Uhrzeit im oberen Wort,
-     * gepackt wie bei DOS */
-    TimerGetDateAndTime(&now);
-    info.fDaT =
-        ((dword)(((word)now.TDAT_hours << 11) | ((word)now.TDAT_minutes << 5) |
-                 (now.TDAT_seconds >> 1))
-         << 16) |
-        (((now.TDAT_year - 1980) << 9) | ((word)now.TDAT_month << 5) | now.TDAT_day);
+    /* FileDateAndTime: Datum im unteren, Uhrzeit im oberen Wort */
+    info.fDaT = ((dword)exportStamp.time << 16) | exportStamp.date;
     return ZipOpenNewFileInZip(zipDesc, name, &info, 0, 0, 0, 0, 0,
                                uncompressed ? 0 : Z_DEFLATED,
                                Z_DEFAULT_COMPRESSION) == ZIP_OK;
@@ -644,6 +651,17 @@ void ReadHeaderFooter(GwPage *page, VMBlockHandle block)
     }
 }
 
+/* Datum und Uhrzeit des Exports, gepackt wie FileDateAndTime */
+void ReadClock(void)
+{
+    TimerDateAndTime now;
+    TimerGetDateAndTime(&now);
+    exportStamp.date =
+        ((now.TDAT_year - 1980) << 9) | ((word)now.TDAT_month << 5) | now.TDAT_day;
+    exportStamp.time = ((word)now.TDAT_hours << 11) | ((word)now.TDAT_minutes << 5) |
+                       (now.TDAT_seconds >> 1);
+}
+
 /* Zweck: das Transfer Item des ExportFrames in die Zieldatei schreiben.
  * Rueckgabe: TransError in AX, TE_NO_ERROR bei Erfolg. */
 word _pascal _export ExportProcedure(ExportFrame *frame)
@@ -659,6 +677,7 @@ word _pascal _export ExportProcedure(ExportFrame *frame)
     transferFile = frame->EF_transferVMFile;
     lockedText = 0;
     contentWidth = 0;
+    ReadClock();
     memset(textParts, 0, sizeof(textParts));
 
     mainBlock = VMCHAIN_GET_VM_BLOCK(frame->EF_transferVMChain);
@@ -675,6 +694,8 @@ word _pascal _export ExportProcedure(ExportFrame *frame)
     } else
         ReadPageSetup(&page, 0);
     ReadHeaderFooter(&page, headerFooterBlock);
+    /* gilt, solange kein Datumsfeld im Text etwas anderes sagt */
+    page.created = page.modified = exportStamp;
     if (page.width * 8L > (long)page.leftMargin + page.rightMargin)
         contentWidth = page.width * 8 - page.leftMargin - page.rightMargin;
 

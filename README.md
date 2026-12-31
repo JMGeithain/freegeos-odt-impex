@@ -154,6 +154,10 @@ Farbe, Laufweite, Zeichenbreite, Ausrichtung, Einzüge, Abstände, Zeilenhöhe,
 Tabstopps, Rahmen, Hintergrund, Spalten- und Seitenumbrüche,
 Seitenformat, Felder (Seitenzahl, Datum) und Bilder im Text als PNG.
 
+Datumsfelder werden mit ihrem Text und in den Dateieigenschaften
+geschrieben. Das echte Erstellungs- und Änderungsdatum kennt nur ein
+erweitertes GeoWrite; mit einem älteren steht dort der Tag des Exports.
+
 Kopf- und Fußzeile kommen mit, wenn GeoWrite sie übergibt. Das kann nur
 ein erweitertes GeoWrite (Feld `TTBH_headerFooter`); mit einem älteren
 fehlen sie, sonst ändert sich nichts. Bei mehreren Abschnitten gelten
@@ -177,10 +181,10 @@ Seitenformate späterer Abschnitte.
 Der Kern ist derselbe wie im PC-Programm `gw2doc`; die Teile unter
 `GW_SHAPES` gelten nur dort.
 
-`odt.lib` 37092 Byte, SHA256
-`6ad564dcf7b8453909a6cb20106a0edd40a9b75b744160a8e15e83f3071c26b2`;
-`odtec.lib` 52860 Byte, SHA256
-`66d37a82fbd7e70d66939e09b1c503a362672381810b924420ef6cd784196068`.
+`odt.lib` 38100 Byte, SHA256
+`7053fac3bf1b0afe037c820e228f1318a6fc2c2d187e76dbee511f78796d38a3`;
+`odtec.lib` 54076 Byte, SHA256
+`01e30d298bba53d53d2916a4e784041a5c8c8c9f1dab9e96506326db181f6612`.
 
 Geprüft in GeoWrite (FreeGEOS CI-latest vom 30.12.2026, DOSBox):
 Import von `t11-lo.docx`, Export als DOCX und ODT, Ansicht in
